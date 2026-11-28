@@ -186,13 +186,12 @@ async fn pep_determination_is_one_per_kyc() {
     // Count inside the same tenant context - FORCE RLS hides rows written
     // under a different transaction's tenant context, so counting from the
     // pool afterwards would silently see zero.
-    let count = sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM pep_determinations WHERE kyc_id = $1",
-    )
-    .bind(kyc_id)
-    .fetch_one(&mut *tx)
-    .await
-    .expect("count");
+    let count =
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pep_determinations WHERE kyc_id = $1")
+            .bind(kyc_id)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("count");
     tx.commit().await.expect("commit");
     assert_eq!(id1, id2, "the same KYC record keeps ONE live determination");
     assert!(
@@ -231,13 +230,12 @@ async fn beneficial_owner_disclosure_is_idempotent() {
         .await
         .expect("second");
     // Count in the same tenant context; see pep_determination_is_one_per_kyc.
-    let count = sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM beneficial_owners WHERE id = $1",
-    )
-    .bind(id1)
-    .fetch_one(&mut *tx)
-    .await
-    .expect("count");
+    let count =
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM beneficial_owners WHERE id = $1")
+            .bind(id1)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("count");
     tx.commit().await.expect("commit");
     assert!(dup.is_none(), "re-disclosure converges to the existing row");
     assert_eq!(count, 1);

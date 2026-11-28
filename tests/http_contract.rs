@@ -59,7 +59,7 @@ async fn health_is_reachable_without_authentication() {
         .await
         .expect("body");
     let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
-    
+
     assert_eq!(json["ok"], true);
 }
 

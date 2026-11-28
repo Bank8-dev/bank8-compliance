@@ -421,7 +421,13 @@ mod tests {
 
     #[test]
     fn subject_is_found_under_any_producer_key() {
-        for key in ["subject", "customer_id", "debtor_id", "beneficiary_id", "account_id"] {
+        for key in [
+            "subject",
+            "customer_id",
+            "debtor_id",
+            "beneficiary_id",
+            "account_id",
+        ] {
             let payload = serde_json::json!({ key: "party-1" });
             assert_eq!(
                 extract_subject(&payload),
@@ -439,7 +445,10 @@ mod tests {
 
     #[test]
     fn amount_is_optional_and_must_be_positive() {
-        assert_eq!(extract_amount(&serde_json::json!({ "amount": "100.00" })), Some(dec("100.00")));
+        assert_eq!(
+            extract_amount(&serde_json::json!({ "amount": "100.00" })),
+            Some(dec("100.00"))
+        );
         assert!(extract_amount(&serde_json::json!({ "amount": "0" })).is_none());
         assert!(extract_amount(&serde_json::json!({ "amount": "-1.00" })).is_none());
         assert!(extract_amount(&serde_json::json!({})).is_none());

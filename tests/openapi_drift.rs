@@ -42,7 +42,9 @@ fn operations(spec: &serde_json::Value) -> BTreeSet<(String, String)> {
         return out;
     };
     for (path, item) in paths {
-        let Some(item) = item.as_object() else { continue };
+        let Some(item) = item.as_object() else {
+            continue;
+        };
         for method in METHODS {
             if item.contains_key(method) {
                 out.insert((path.clone(), method.to_string()));
@@ -59,7 +61,9 @@ fn response_codes(spec: &serde_json::Value) -> BTreeMap<(String, String), BTreeS
         return out;
     };
     for (path, item) in paths {
-        let Some(item) = item.as_object() else { continue };
+        let Some(item) = item.as_object() else {
+            continue;
+        };
         for method in METHODS {
             let Some(op) = item.get(method) else { continue };
             let codes: BTreeSet<String> = op
@@ -127,15 +131,16 @@ fn assert_no_drift(committed: &serde_json::Value, live: &serde_json::Value) {
 
 fn load_committed() -> serde_json::Value {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/openapi.json"))
-        .expect("docs/openapi.json must exist - regenerate it with --print-registration --section=openapi");
+        .expect(
+        "docs/openapi.json must exist - regenerate it with --print-registration --section=openapi",
+    );
     serde_json::from_str(&text).expect("docs/openapi.json must be valid JSON")
 }
 
 #[test]
 fn compliance_spec_matches_the_code() {
-    let live =
-        serde_json::to_value(bank8_compliance_server::openapi::ComplianceOpenApi::openapi())
-            .expect("serialise live spec");
+    let live = serde_json::to_value(bank8_compliance_server::openapi::ComplianceOpenApi::openapi())
+        .expect("serialise live spec");
     assert_no_drift(&load_committed(), &live);
 }
 
