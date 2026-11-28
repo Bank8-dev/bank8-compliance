@@ -14,15 +14,67 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-async fn test_pool() -> Option<PgPool> {
-    let url = std::env::var("BANK8_COMPLIANCE_DATABASE_URL")
+/// Whether a DB-backed suite may skip instead of failing when the database is
+/// absent.
+///
+/// A missing database must never be reported as a passing test - that is how
+/// several real schema defects stayed hidden. Skipping is therefore opt-in: set
+/// `BANK8_TEST_ALLOW_DB_SKIP=1` on a bare checkout and leave it unset in CI so a
+/// missing DSN fails loudly.
+fn allow_db_skip() -> bool {
+    matches!(
+        std::env::var("BANK8_TEST_ALLOW_DB_SKIP").as_deref(),
+        Ok("1") | Ok("true")
+    )
+}
+
+/// The database this suite requires, or a failure saying exactly what to
+/// provide. Never silently degrades to "no database".
+fn required_dsn() -> String {
+    let raw = std::env::var("BANK8_COMPLIANCE_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
-        .unwrap_or_else(|_| "postgres://bank8_compliance_service@localhost:5432/bank8".into());
-    match sqlx::PgPool::connect(&url).await {
-        Ok(p) => Some(p),
+        .unwrap_or_default();
+    if !raw.trim().is_empty() {
+        return raw;
+    }
+    if allow_db_skip() {
+        return String::new();
+    }
+    panic!(
+        "BANK8_COMPLIANCE_DATABASE_URL is not set. This suite asserts schema invariants against a live \
+         database and cannot pass without one.\n\
+         \n\
+         Provide it - scripts/test-db.sh wires the workload certificate the \
+         database requires (pg_hba is hostssl/cert only), e.g.\n\
+         \n    make test-db\n\
+         \n\
+         or set BANK8_TEST_ALLOW_DB_SKIP=1 to skip these tests on a bare checkout."
+    );
+}
+
+async fn test_pool() -> Option<sqlx::PgPool> {
+    let url = required_dsn();
+    if url.is_empty() {
+        // Skipping was explicitly allowed on a bare checkout.
+        return None;
+    }
+    match sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+    {
+        Ok(pool) => Some(pool),
         Err(e) => {
-            eprintln!("skipping DB-backed compliance tests - no database: {e}");
-            None
+            if allow_db_skip() {
+                eprintln!(
+                    "note: database unreachable ({e}); skipping because \
+                     BANK8_TEST_ALLOW_DB_SKIP is set"
+                );
+                None
+            } else {
+                // A DSN was supplied but is unusable: a real failure, not a skip.
+                panic!("cannot connect to the test database: {e}");
+            }
         }
     }
 }
@@ -84,8 +136,16 @@ async fn alert_raise_is_at_most_once() {
     let sql = r#"INSERT INTO alerts (env_id, subject, source, source_ref, aggregation_window)
                  VALUES ($1, 'customer-x', 'monitoring', 'rule-1', 'w-1')
                  ON CONFLICT (env_id, subject, source, source_ref, aggregation_window) DO NOTHING"#;
-    let first = sqlx::query(sql).execute(&mut *tx).await.expect("first");
-    let replay = sqlx::query(sql).execute(&mut *tx).await.expect("replay");
+    let first = sqlx::query(sql)
+        .bind(env_id)
+        .execute(&mut *tx)
+        .await
+        .expect("first");
+    let replay = sqlx::query(sql)
+        .bind(env_id)
+        .execute(&mut *tx)
+        .await
+        .expect("replay");
     tx.commit().await.expect("commit");
     assert_eq!(first.rows_affected(), 1);
     assert_eq!(
@@ -123,18 +183,22 @@ async fn pep_determination_is_one_per_kyc() {
         .fetch_one(&mut *tx)
         .await
         .expect("second");
+    // Count inside the same tenant context - FORCE RLS hides rows written
+    // under a different transaction's tenant context, so counting from the
+    // pool afterwards would silently see zero.
+    let count = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM pep_determinations WHERE kyc_id = $1",
+    )
+    .bind(kyc_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("count");
     tx.commit().await.expect("commit");
     assert_eq!(id1, id2, "the same KYC record keeps ONE live determination");
     assert!(
         (p1, p2) == (false, true),
         "the re-determination updates in place"
     );
-    let count =
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pep_determinations WHERE kyc_id = $1")
-            .bind(kyc_id)
-            .fetch_one(&pool)
-            .await
-            .expect("count");
     assert_eq!(count, 1);
 }
 
@@ -166,14 +230,16 @@ async fn beneficial_owner_disclosure_is_idempotent() {
         .fetch_optional(&mut *tx)
         .await
         .expect("second");
+    // Count in the same tenant context; see pep_determination_is_one_per_kyc.
+    let count = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM beneficial_owners WHERE id = $1",
+    )
+    .bind(id1)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("count");
     tx.commit().await.expect("commit");
     assert!(dup.is_none(), "re-disclosure converges to the existing row");
-    let count =
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM beneficial_owners WHERE id = $1")
-            .bind(id1)
-            .fetch_one(&pool)
-            .await
-            .expect("count");
     assert_eq!(count, 1);
 }
 

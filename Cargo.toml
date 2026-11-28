@@ -48,3 +48,7 @@ anyhow = "1"
 futures-util = "0.3"
 rust_decimal = { version = "1", features = ["serde-with-str", "db-postgres"] }
 utoipa = { version = "5", features = ["chrono", "uuid", "decimal"] }
+
+[dev-dependencies]
+# Shared Sentin8:Policy contract - one copy instead of eight (TST-11).
+bank8-policy-harness = { path = "../bank8-policy-harness" }

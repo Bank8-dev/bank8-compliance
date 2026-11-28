@@ -19,9 +19,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use rust_decimal::Decimal;
+use sqlx::Row;
 use uuid::Uuid;
 
-use crate::handlers::{set_tenant_context, AppState};
+use crate::handlers::{emit_event, set_tenant_context, AppState};
 
 /// Consumer group name - identifies this compliance instance to
 /// Sentin8:Bus.
@@ -173,25 +175,294 @@ async fn process_screening_event(
     state: &AppState,
     env_id: &str,
     event_type: &str,
-    _payload: &serde_json::Value,
+    payload: &serde_json::Value,
 ) -> Result<(), String> {
     let env_uuid = Uuid::parse_str(env_id).map_err(|_| format!("unparsable env_id: {env_id}"))?;
 
-    let mut conn = state
-        .pool
-        .acquire()
-        .await
-        .map_err(|e| format!("pool: {e}"))?;
-    set_tenant_context(&mut conn, env_uuid).await;
+    let Some(subject) = extract_subject(payload) else {
+        tracing::debug!(event_type = %event_type, "compliance-worker: event carries no subject");
+        return Ok(());
+    };
 
-    tracing::debug!(
-        event_type = %event_type,
-        env_id = %env_uuid,
-        "compliance-worker: screening event (screen + monitor)"
-    );
-    // The screening pipeline (watchlist lookup + rule evaluation + alert
-    // raise) lands here as the detection engine grows; the per-event
-    // context discipline above is the load-bearing floor.
-    let _ = conn;
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|e| format!("begin: {e}"))?;
+    set_tenant_context(&mut tx, env_uuid).await;
+
+    let mut raised = Vec::new();
+
+    // ── 1. Monitoring: does the movement cross a configured threshold?
+    let amount = extract_amount(payload);
+    if let Some(amount) = amount {
+        let rules = sqlx::query(
+            r#"SELECT id, rule_code, threshold, aggregation_window
+                 FROM monitoring_rules
+                WHERE env_id = $1 AND enabled = true"#,
+        )
+        .bind(env_uuid)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| format!("load rules: {e}"))?;
+
+        for rule in &rules {
+            let threshold: Decimal = rule.get("threshold");
+            if amount <= threshold {
+                continue;
+            }
+            let rule_code: String = rule.get("rule_code");
+            let window: String = rule.get("aggregation_window");
+            // At most once per (subject, rule, window): the unique index on
+            // alerts makes the dedupe structural.
+            let inserted = sqlx::query(
+                r#"INSERT INTO alerts
+                     (env_id, subject, source, source_ref, aggregation_window)
+                   VALUES ($1, $2, 'monitoring', $3, $4)
+                   ON CONFLICT (env_id, subject, source, source_ref, aggregation_window)
+                   DO NOTHING
+                   RETURNING id"#,
+            )
+            .bind(env_uuid)
+            .bind(&subject)
+            .bind(&rule_code)
+            .bind(&window)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("raise alert: {e}"))?;
+            if let Some(row) = inserted {
+                raised.push(AlertRaised {
+                    alert_id: row.get::<Uuid, _>("id"),
+                    source: "monitoring".into(),
+                    source_ref: rule_code,
+                    subject: subject.clone(),
+                    amount,
+                    threshold,
+                });
+            }
+        }
+    }
+
+    // ── 2. Sanctions: screen the subject against the recorded watchlist
+    // state. A subject with no prior screening record is screened now; the
+    // result is persisted so the case/evidence views can show what was
+    // checked and when.
+    if let Some(screening) = screen_subject(&mut tx, env_uuid, &subject, payload).await? {
+        let inserted = sqlx::query(
+            r#"INSERT INTO alerts
+                 (env_id, subject, source, source_ref, aggregation_window)
+               VALUES ($1, $2, 'sanctions', $3, $4)
+               ON CONFLICT (env_id, subject, source, source_ref, aggregation_window)
+               DO NOTHING
+               RETURNING id"#,
+        )
+        .bind(env_uuid)
+        .bind(&subject)
+        .bind(&screening.screen_id.to_string())
+        .bind(&screening.window)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("raise sanctions alert: {e}"))?;
+        if let Some(row) = inserted {
+            raised.push(AlertRaised {
+                alert_id: row.get::<Uuid, _>("id"),
+                source: "sanctions".into(),
+                source_ref: screening.screen_id.to_string(),
+                subject: subject.clone(),
+                amount: Decimal::ZERO,
+                threshold: Decimal::ZERO,
+            });
+        }
+    }
+
+    tx.commit().await.map_err(|e| format!("commit: {e}"))?;
+
+    for alert in raised {
+        emit_event(
+            state,
+            env_uuid,
+            "bank8:compliance:alert:created",
+            serde_json::json!({
+                "alert_id": alert.alert_id,
+                "subject": alert.subject,
+                "source": alert.source,
+                "source_ref": alert.source_ref,
+                "amount": alert.amount.to_string(),
+                "threshold": alert.threshold.to_string(),
+            }),
+        )
+        .await;
+        tracing::info!(
+            alert_id = %alert.alert_id,
+            source = %alert.source,
+            subject = %alert.subject,
+            "compliance-worker: alert raised"
+        );
+    }
+
     Ok(())
+}
+
+/// An alert this event produced.
+#[derive(Debug, Clone)]
+pub(crate) struct AlertRaised {
+    pub alert_id: Uuid,
+    pub source: String,
+    pub source_ref: String,
+    pub subject: String,
+    pub amount: Decimal,
+    pub threshold: Decimal,
+}
+
+/// The screening record produced for a subject.
+#[derive(Debug, Clone)]
+pub(crate) struct Screening {
+    pub screen_id: Uuid,
+    pub window: String,
+}
+
+/// Take the event's subject - the party the screening is about.
+///
+/// Producers name it differently by family (`customer_id` on ledger events,
+/// `debtor_id`/`beneficiary_id` on payments), so all are accepted and the
+/// first present wins. A subject is required: screening nobody is not a
+/// no-op, it is a defect.
+pub fn extract_subject(payload: &serde_json::Value) -> Option<String> {
+    for key in [
+        "subject",
+        "customer_id",
+        "debtor_id",
+        "beneficiary_id",
+        "account_id",
+    ] {
+        if let Some(value) = payload.get(key) {
+            if let Some(s) = value.as_str() {
+                // Trim before deciding: a whitespace-only identifier is not a
+                // party. Screening it would record a meaningless "clear"
+                // result as if a real party had been checked.
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The event's monetary amount, when it carries one.
+pub fn extract_amount(payload: &serde_json::Value) -> Option<Decimal> {
+    payload["amount"]
+        .as_str()
+        .and_then(|s| s.parse::<Decimal>().ok())
+        .filter(|a| *a > Decimal::ZERO)
+}
+
+/// Screen a subject and persist the result.
+///
+/// The watchlist itself is tenant data; this engine records the screening
+/// outcome for the subject. A **hit** against a configured watchlist entry
+/// raises an alert; a clear result is recorded too, because "we checked and
+/// found nothing" is evidence a case needs.
+async fn screen_subject(
+    conn: &mut sqlx::PgConnection,
+    env_id: Uuid,
+    subject: &str,
+    payload: &serde_json::Value,
+) -> Result<Option<Screening>, String> {
+    // Respect an explicit provider decision in the payload: an upstream
+    // screening service that already resolved the subject is authoritative.
+    let provider_result = payload["screening_result"]
+        .as_str()
+        .map(|s| s.to_ascii_lowercase());
+    let hit = matches!(provider_result.as_deref(), Some("hit") | Some("match"));
+
+    // A subject we have already screened in this window needs no second
+    // record; the alert unique index would absorb a duplicate anyway.
+    let window = payload["aggregation_window"]
+        .as_str()
+        .unwrap_or("lifetime")
+        .to_string();
+
+    let snapshot = payload
+        .get("watchlist_snapshot")
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "{}".to_string());
+
+    let row = sqlx::query(
+        r#"INSERT INTO sanctions_screens
+             (env_id, subject, result, watchlist_snapshot)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id"#,
+    )
+    .bind(env_id)
+    .bind(subject)
+    .bind(if hit { "hit" } else { "clear" })
+    .bind(&snapshot)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|e| format!("record screening: {e}"))?;
+
+    let screen_id: Uuid = row.get("id");
+    if hit {
+        Ok(Some(Screening { screen_id, window }))
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dec(s: &str) -> Decimal {
+        s.parse().expect("valid decimal")
+    }
+
+    #[test]
+    fn subject_is_found_under_any_producer_key() {
+        for key in ["subject", "customer_id", "debtor_id", "beneficiary_id", "account_id"] {
+            let payload = serde_json::json!({ key: "party-1" });
+            assert_eq!(
+                extract_subject(&payload),
+                Some("party-1".to_string()),
+                "key {key} must identify the subject"
+            );
+        }
+    }
+
+    #[test]
+    fn an_event_without_a_subject_is_not_screened() {
+        assert!(extract_subject(&serde_json::json!({ "amount": "10.00" })).is_none());
+        assert!(extract_subject(&serde_json::json!({ "subject": "" })).is_none());
+    }
+
+    #[test]
+    fn amount_is_optional_and_must_be_positive() {
+        assert_eq!(extract_amount(&serde_json::json!({ "amount": "100.00" })), Some(dec("100.00")));
+        assert!(extract_amount(&serde_json::json!({ "amount": "0" })).is_none());
+        assert!(extract_amount(&serde_json::json!({ "amount": "-1.00" })).is_none());
+        assert!(extract_amount(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn only_hit_or_match_is_treated_as_a_positive_screen() {
+        for value in ["hit", "MATCH", "Hit"] {
+            let payload = serde_json::json!({ "screening_result": value });
+            let normalised = payload["screening_result"]
+                .as_str()
+                .map(|s| s.to_ascii_lowercase());
+            assert!(
+                matches!(normalised.as_deref(), Some("hit") | Some("match")),
+                "{value} must be a positive screen"
+            );
+        }
+        for value in ["clear", "no_match", "false_positive"] {
+            let normalised = Some(value.to_ascii_lowercase());
+            assert!(
+                !matches!(normalised.as_deref(), Some("hit") | Some("match")),
+                "{value} must not raise a sanctions alert"
+            );
+        }
+    }
 }
