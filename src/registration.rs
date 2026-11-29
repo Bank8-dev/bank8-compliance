@@ -227,14 +227,34 @@ const AUDIT_FINDINGS: &[AuditFinding] = &[
     },
 ];
 
-const SERVICE_ACTIONS: &[ServiceActionEntry] = &[ServiceActionEntry {
-    action: "compliance_case_conclude",
-    service_type: "bank8:compliance",
-    platform_domain_key: "bank8:compliance",
-    method: "POST",
-    endpoint: "/v1/cases",
-    scope: "bank8:compliance:cases:write",
-}];
+const SERVICE_ACTIONS: &[ServiceActionEntry] = &[
+    // Read side of an investigation: the evidence envelope is exactly the
+    // packet a reviewer (or an agent drafting one) needs - case detail,
+    // alert context, and every sanctions screen with its watchlist
+    // snapshot. `{id}` is a path parameter, expanded by the caller (the
+    // BFF action proxy and Sentin8:AI's http_action tool dispatch both
+    // run `expand_endpoint` before building the URL).
+    ServiceActionEntry {
+        action: "compliance_case_evidence",
+        service_type: "bank8:compliance",
+        platform_domain_key: "bank8:compliance",
+        method: "GET",
+        endpoint: "/v1/cases/{id}/evidence",
+        scope: "bank8:compliance:cases:read",
+    },
+    // The decision itself. Irreversible and legally consequential, so an
+    // agent tool bound to this action must declare
+    // `side_effect: "irreversible"` - the AI gateway then refuses to
+    // dispatch without a recorded human approval.
+    ServiceActionEntry {
+        action: "compliance_case_conclude",
+        service_type: "bank8:compliance",
+        platform_domain_key: "bank8:compliance",
+        method: "POST",
+        endpoint: "/v1/cases/{id}/conclude",
+        scope: "bank8:compliance:cases:write",
+    },
+];
 
 /// Print the registration JSON to stdout.
 pub fn print(section: Option<String>) -> anyhow::Result<()> {
