@@ -144,7 +144,7 @@ reference-only.
 | Audience | Routes | Auth gate | Events emitted |
 |---|---|---|---|
 | Public | `POST/GET /v1/customers/{id}/kyc`, `POST/GET /v1/customers/{id}/beneficial-owners` (identity by `sentin8-secrets://` reference only - enforced at the handler), `POST /v1/customers/{id}/pep` (one live determination per KYC record), `POST /v1/customers/{id}/risk-profile` (mandatory rationale; PEP forces ≥ high), `GET /v1/alerts`, `POST /v1/alerts/{id}/status` (claim/review/close - guarded against terminal states), `POST /v1/alerts/{id}/case` (audited actor claim), `GET /v1/cases/{id}`, `GET /v1/cases/{id}/evidence` (alert + subject screens - read-only), `POST /v1/cases/{id}/conclude` (→ suspicious_activities + handoff), `POST /v1/cases/{id}/dismiss` (mandatory reason - no handoff, terminal), `GET /v1/rules` | `bank8:compliance:{kyc,alerts,cases}:{read,write}` via Shield | `bank8:compliance:{kyc:created,kyc:beneficial_owner:disclosed,kyc:pep:determined,kyc:risk_profile:upserted,alert:created,alert:updated,case:opened,case:dismissed,suspicious:detected}` |
-| Admin/RFW | `GET /v1/admin/ui/{page}`, `GET /v1/admin/overview` | `bank8:compliance:admin` | - |
+| Admin/SDUI | `GET /v1/admin/ui/{page}`, `GET /v1/admin/overview` | `bank8:compliance:admin` | - |
 
 `suspicious:detected` is emitted exactly once per (case, report kind) -
 the report kind validates against the shared `ReportKind` vocabulary

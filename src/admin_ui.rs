@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Bank8:Compliance
 // SPDX-License-Identifier: Apache-2.0
 
-//! Bank8:Compliance Admin UI handlers - RFW (Remote Flutter Widget)
+//! Bank8:Compliance Admin UI handlers - SDUI (Server-Driven UI)
 //! definitions for the alert queue and case investigation pages. Icons
 //! are Material Icons code points (hex strings), per principles §4.15.
 
@@ -12,25 +12,25 @@ use axum::{
     http::HeaderMap,
     Json,
 };
-use sentin8::rfw::page::*;
-use sentin8::rfw::response::AdminUiResponse;
-use sentin8::rfw::widget::*;
+use sentin8::sdui::page::*;
+use sentin8::sdui::response::AdminUiResponse;
+use sentin8::sdui::widget::*;
 use sqlx::Row;
 
 use crate::auth;
 use crate::handlers::{set_tenant_context, AppState};
 
-/// GET /v1/admin/ui/{page} - return the RFW definition for the requested
+/// GET /v1/admin/ui/{page} - return the SDUI definition for the requested
 /// admin page.
 #[utoipa::path(
     get,
     path = "/v1/admin/ui/{page}",
     params(
-        ("page" = String, Path, description = "RFW page name"),
+        ("page" = String, Path, description = "SDUI page name"),
         ("target_env_id" = String, Query, description = "Target env (RLS context)")
     ),
     responses(
-        (status = 200, description = "RFW page definition", body = sentin8::rfw::AdminUiResponse),
+        (status = 200, description = "SDUI page definition", body = sentin8::sdui::AdminUiResponse),
         (status = 403, description = "Caller lacks the admin scope"),
     ),
     security(("bank8:admin" = [])),
@@ -56,8 +56,8 @@ pub async fn get_admin_ui(
         "cases" => cases_page(),
         // ── Policy Studio (design §3.7) - shared page constructors; the
         // guard guarantees `Some` (§3.7 dispatch).
-        p if sentin8::rfw::policy_page("bank8:compliance", p).is_some() => {
-            sentin8::rfw::policy_page("bank8:compliance", p)
+        p if sentin8::sdui::policy_page("bank8:compliance", p).is_some() => {
+            sentin8::sdui::policy_page("bank8:compliance", p)
                 .expect("policy_page checked in guard")
                 .build()
         }
@@ -74,11 +74,11 @@ pub async fn get_admin_ui(
 
 fn overview_page() -> AdminUiPage {
     AdminPage::new("Compliance Overview")
-        .widget(RemoteWidget::Card(WidgetCard {
+        .widget(SduiWidget::Card(WidgetCard {
             title: Some("Detection & Investigation".into()),
             subtitle: None,
             children: vec![
-                RemoteWidget::Text(WidgetText { text: "Sanctions screening and AML transaction monitoring run the moment a transaction or customer event happens; alerts escalate to cases with audited actor claims, and suspicious activities hand off to Reporting - the single filing executor.".into(), text_type: WidgetTextType::Body, align: TextAlign::Left, max_lines: None }),
+                SduiWidget::Text(WidgetText { text: "Sanctions screening and AML transaction monitoring run the moment a transaction or customer event happens; alerts escalate to cases with audited actor claims, and suspicious activities hand off to Reporting - the single filing executor.".into(), text_type: WidgetTextType::Body, align: TextAlign::Left, max_lines: None }),
             ],
             actions: vec![],
         }))
@@ -87,11 +87,11 @@ fn overview_page() -> AdminUiPage {
 
 fn alerts_page() -> AdminUiPage {
     AdminPage::new("Alert Queue")
-        .widget(RemoteWidget::Card(WidgetCard {
+        .widget(SduiWidget::Card(WidgetCard {
             title: Some("Open Alerts".into()),
             subtitle: None,
             children: vec![
-                RemoteWidget::Text(WidgetText { text: "Filter by source (sanctions/monitoring/risk breach), status, and subject rating - an alert is raised at most once per (subject, rule, window).".into(), text_type: WidgetTextType::Body, align: TextAlign::Left, max_lines: None }),
+                SduiWidget::Text(WidgetText { text: "Filter by source (sanctions/monitoring/risk breach), status, and subject rating - an alert is raised at most once per (subject, rule, window).".into(), text_type: WidgetTextType::Body, align: TextAlign::Left, max_lines: None }),
             ],
             actions: vec![],
         }))
@@ -100,11 +100,11 @@ fn alerts_page() -> AdminUiPage {
 
 fn cases_page() -> AdminUiPage {
     AdminPage::new("Case Investigation")
-        .widget(RemoteWidget::Card(WidgetCard {
+        .widget(SduiWidget::Card(WidgetCard {
             title: Some("Investigations".into()),
             subtitle: None,
             children: vec![
-                RemoteWidget::Text(WidgetText { text: "Claim, review evidence, and conclude - a concluded suspicious case files through Reporting, never Compliance; case actor claims are first-class audit entries.".into(), text_type: WidgetTextType::Body, align: TextAlign::Left, max_lines: None }),
+                SduiWidget::Text(WidgetText { text: "Claim, review evidence, and conclude - a concluded suspicious case files through Reporting, never Compliance; case actor claims are first-class audit entries.".into(), text_type: WidgetTextType::Body, align: TextAlign::Left, max_lines: None }),
             ],
             actions: vec![],
         }))

@@ -82,7 +82,7 @@ pub fn routes(router: axum::Router<AppState>, state: AppState) -> axum::Router<A
         .route("/v1/cases/{id}/evidence", get(handlers::get_case_evidence))
         .route("/v1/cases/{id}/conclude", post(handlers::conclude_case))
         .route("/v1/cases/{id}/dismiss", post(handlers::dismiss_case))
-        // ── Admin UI (RFW) + policy admin (§3.6 - shared implementation) ──
+        // ── Admin UI (SDUI) + policy admin (§3.6 - shared implementation) ──
         .route("/v1/admin/ui/{*page}", get(crate::admin_ui::get_admin_ui))
         .route("/v1/admin/overview", get(crate::admin_ui::admin_overview))
         .route(
