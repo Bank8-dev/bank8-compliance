@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS compliance.beneficial_owners (
 CREATE INDEX IF NOT EXISTS idx_compliance_beneficial_owners_kyc
     ON compliance.beneficial_owners (kyc_id);
 
--- Business entity onboarding (Business Earn, BRD-25): the entity
+-- Business entity onboarding: the entity
 -- verification record and the authorised signatory who acts for it. The
 -- business analogue of a person's KYC record: one entity per business
 -- customer, verified or pending, with its signatory named by platform

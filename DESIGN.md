@@ -152,7 +152,7 @@ All tables env-scoped + RLS-enforced (`FORCE ROW LEVEL SECURITY`,
 Identity references (beneficial owner, signatory, watchlist matches) are
 reference-only.
 
-**Business onboarding (Business Earn, BRD-25).** A business customer is
+**Business onboarding.** A business customer is
 the entity analogue of a person: `business_entities` holds one entity
 record per business customer (`initiated -> verified`, or `referred` /
 `rejected` by an operator) and `business_signatories` holds the
@@ -167,7 +167,7 @@ env-scoped like every compliance table.
 
 | Audience | Routes | Auth gate | Events emitted |
 |---|---|---|---|
-| Public | `POST/GET /v1/customers/{id}/kyc`, `POST/GET /v1/customers/{id}/beneficial-owners` (identity by `sentin8-secrets://` reference only - enforced at the handler), `POST /v1/customers/{id}/pep` (one live determination per KYC record), `POST /v1/customers/{id}/risk-profile` (mandatory rationale; PEP forces ≥ high), `POST/GET /v1/customers/{id}/business` (business onboarding: the entity record for a Business Earn customer), `POST /v1/customers/{id}/signatories` (the authorised signatory, identity by reference only), `GET /v1/alerts`, `POST /v1/alerts/{id}/status` (claim/review/close - guarded against terminal states), `POST /v1/alerts/{id}/case` (audited actor claim), `GET /v1/cases/{id}`, `GET /v1/cases/{id}/evidence` (alert + subject screens - read-only), `POST /v1/cases/{id}/conclude` (→ suspicious_activities + handoff), `POST /v1/cases/{id}/dismiss` (mandatory reason - no handoff, terminal), `GET /v1/rules` | `bank8:compliance:{kyc,alerts,cases}:{read,write}` via Shield | `bank8:compliance:{kyc:created,kyc:beneficial_owner:disclosed,kyc:pep:determined,kyc:risk_profile:upserted,business:initiated,business:signatory:named,alert:created,alert:updated,case:opened,case:dismissed,suspicious:detected}` |
+| Public | `POST/GET /v1/customers/{id}/kyc`, `POST/GET /v1/customers/{id}/beneficial-owners` (identity by `sentin8-secrets://` reference only - enforced at the handler), `POST /v1/customers/{id}/pep` (one live determination per KYC record), `POST /v1/customers/{id}/risk-profile` (mandatory rationale; PEP forces ≥ high), `POST/GET /v1/customers/{id}/business` (business onboarding: the entity record for a business customer), `POST /v1/customers/{id}/signatories` (the authorised signatory, identity by reference only), `GET /v1/alerts`, `POST /v1/alerts/{id}/status` (claim/review/close - guarded against terminal states), `POST /v1/alerts/{id}/case` (audited actor claim), `GET /v1/cases/{id}`, `GET /v1/cases/{id}/evidence` (alert + subject screens - read-only), `POST /v1/cases/{id}/conclude` (→ suspicious_activities + handoff), `POST /v1/cases/{id}/dismiss` (mandatory reason - no handoff, terminal), `GET /v1/rules` | `bank8:compliance:{kyc,alerts,cases}:{read,write}` via Shield | `bank8:compliance:{kyc:created,kyc:beneficial_owner:disclosed,kyc:pep:determined,kyc:risk_profile:upserted,business:initiated,business:signatory:named,alert:created,alert:updated,case:opened,case:dismissed,suspicious:detected}` |
 | Admin/SDUI | `GET /v1/admin/ui/{page}`, `GET /v1/admin/overview` | `bank8:compliance:admin` | - |
 
 `suspicious:detected` is emitted exactly once per (case, report kind) -

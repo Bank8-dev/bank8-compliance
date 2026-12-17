@@ -535,7 +535,7 @@ pub async fn upsert_risk_profile(
     Ok(Json(payload))
 }
 
-// ── Business onboarding (Business Earn) ───────────────────────────────────
+// ── Business onboarding ───────────────────────────────────────────────────
 
 /// A business entity as returned by the business reads.
 #[derive(Debug, Serialize, ToSchema)]
