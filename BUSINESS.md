@@ -49,6 +49,7 @@
 | Alerts | An alert is raised at most once per (subject, rule, window). |
 | Cases | A case escalates with an audited actor claim; evidence (alert + subject screens) is read-only input to the decision. |
 | KYC | Beneficial owners are held as secret references only - plaintext identity data is rejected at the API. |
+| Business onboarding | A Business Earn customer has one business entity record (initiated -> verified, or referred/rejected) and an authorised signatory held as a secret reference only. The entity is the business analogue of a person's KYC record. |
 | PEP | One live determination per KYC record; a PEP determination forces the risk rating to at least `high`. |
 | Risk rating | Every rating carries a recorded rationale - an unexplained rating is unauditable and rejected. |
 | Dismissal | A dismissed case records its reason and is terminal; nothing is filed for it. |
@@ -59,6 +60,8 @@
 | Event | Fires when |
 |---|---|
 | `bank8:compliance:kyc:created` | A KYC record is opened for a customer |
+| `bank8:compliance:business:initiated` | A business entity record is opened for a Business Earn customer |
+| `bank8:compliance:business:signatory:named` | An authorised signatory is named for a business entity |
 | `bank8:compliance:kyc:beneficial_owner:disclosed` | A beneficial owner is disclosed (secret-reference identity only) |
 | `bank8:compliance:kyc:pep:determined` | A PEP determination is recorded/updated |
 | `bank8:compliance:kyc:risk_profile:upserted` | The customer's AML rating changes (rationale recorded) |

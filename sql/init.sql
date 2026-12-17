@@ -48,6 +48,47 @@ CREATE TABLE IF NOT EXISTS compliance.beneficial_owners (
 
 CREATE INDEX IF NOT EXISTS idx_compliance_beneficial_owners_kyc
     ON compliance.beneficial_owners (kyc_id);
+
+-- Business entity onboarding (Business Earn, BRD-25): the entity
+-- verification record and the authorised signatory who acts for it. The
+-- business analogue of a person's KYC record: one entity per business
+-- customer, verified or pending, with its signatory named by platform
+-- reference only (never document bytes or plaintext identity numbers).
+CREATE TABLE IF NOT EXISTS compliance.business_entities (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    env_id       UUID NOT NULL,
+    -- The ledger customer id of the business (customer_type = 'business').
+    customer_id  UUID NOT NULL,
+    -- The entity's registered legal name.
+    legal_name   TEXT NOT NULL,
+    -- The entity registration reference (a registry id, never a document).
+    registration_ref TEXT,
+    -- Entity verification state: initiated -> verified, or referred /
+    -- rejected by an operator (the business analogue of KYC status).
+    status       TEXT NOT NULL DEFAULT 'initiated'
+                 CHECK (status IN ('initiated', 'verified', 'referred', 'rejected')),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (env_id, customer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_compliance_business_entities_customer
+    ON compliance.business_entities (env_id, customer_id);
+
+-- The authorised signatory who acts for a business. Identity by platform
+-- reference only. Idempotent per (entity, identity_ref).
+CREATE TABLE IF NOT EXISTS compliance.business_signatories (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    env_id       UUID NOT NULL,
+    entity_id    UUID NOT NULL REFERENCES compliance.business_entities(id) ON DELETE CASCADE,
+    identity_ref TEXT NOT NULL,
+    -- The signatory's role at the business (director, officer, authorised).
+    role         TEXT NOT NULL DEFAULT 'authorised',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_compliance_business_signatories_entity
+    ON compliance.business_signatories (entity_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_compliance_business_signatories_ref
+    ON compliance.business_signatories (entity_id, identity_ref);
 -- Idempotent disclosure: re-disclosing the same owner converges to the
 -- same row (the handler's ON CONFLICT (kyc_id, identity_ref) target).
 CREATE UNIQUE INDEX IF NOT EXISTS uq_compliance_beneficial_owners_kyc_ref
@@ -168,6 +209,22 @@ ALTER TABLE compliance.beneficial_owners ENABLE ROW LEVEL SECURITY;
 ALTER TABLE compliance.beneficial_owners FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS beneficial_owners_dml ON compliance.beneficial_owners;
 CREATE POLICY beneficial_owners_dml ON compliance.beneficial_owners
+    USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
+    WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
+
+-- Business entity and signatory rows are env-scoped like every other
+-- compliance table, with FORCE RLS so the service role cannot bypass it.
+ALTER TABLE compliance.business_entities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compliance.business_entities FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS business_entities_dml ON compliance.business_entities;
+CREATE POLICY business_entities_dml ON compliance.business_entities
+    USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
+    WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
+
+ALTER TABLE compliance.business_signatories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compliance.business_signatories FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS business_signatories_dml ON compliance.business_signatories;
+CREATE POLICY business_signatories_dml ON compliance.business_signatories
     USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
     WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 

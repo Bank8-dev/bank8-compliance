@@ -60,6 +60,14 @@ pub fn routes(router: axum::Router<AppState>, state: AppState) -> axum::Router<A
             post(handlers::create_kyc).get(handlers::list_kyc),
         )
         .route(
+            "/v1/customers/{id}/business",
+            post(handlers::create_business_entity).get(handlers::get_business_entity),
+        )
+        .route(
+            "/v1/customers/{id}/signatories",
+            post(handlers::name_business_signatory),
+        )
+        .route(
             "/v1/customers/{id}/beneficial-owners",
             post(handlers::disclose_beneficial_owner).get(handlers::list_beneficial_owners),
         )

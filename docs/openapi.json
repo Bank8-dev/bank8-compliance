@@ -7,7 +7,7 @@
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
     },
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "paths": {
     "/v1/admin/attributes": {
@@ -916,6 +916,56 @@
         }
       }
     },
+    "/v1/customers/{id}/business": {
+      "get": {
+        "tags": [
+          "handlers"
+        ],
+        "summary": "`GET /v1/customers/{id}/business` - read a business customer's entity.",
+        "operationId": "get_business_entity",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessEntityResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "summary": "`POST /v1/customers/{id}/business` - open a business entity record: the\nbusiness analogue of creating a person's KYC record. A business customer\nopening an account starts here; the entity is `initiated` until verified.",
+        "operationId": "create_business_entity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBusinessEntityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessEntityResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/customers/{id}/kyc": {
       "get": {
         "tags": [
@@ -1034,13 +1084,44 @@
         }
       }
     },
+    "/v1/customers/{id}/signatories": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "summary": "`POST /v1/customers/{id}/signatories` - name the authorised signatory\nwho acts for a business. Identity by `sentin8-secrets://` reference only;\nidempotent per (entity, identity_ref).",
+        "operationId": "name_business_signatory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameSignatoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessSignatoryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/health": {
       "get": {
         "tags": [
           "meta"
         ],
         "summary": "`GET /v1/health` - service health payload.",
-        "description": "Carries the binary's build identity (`version`/`build`, BUILDID-1) so\ncaptain's monitor populates `make status`'s VERSION column for every\ninstance - the consuming BINARY's identity, never a shared crate's.",
+        "description": "Carries the binary's build identity (`version`/`build`,) so\ncaptain's monitor populates `make status`'s VERSION column for every\ninstance - the consuming BINARY's identity, never a shared crate's.",
         "operationId": "health",
         "responses": {
           "200": {
@@ -1079,7 +1160,7 @@
     "schemas": {
       "AdminOverviewStats": {
         "type": "object",
-        "description": "GET /v1/admin/overview - the data endpoint behind the overview page:\nalert/case counts for the tenant env.\nOverview counters for the compliance admin landing page (OAPEC-9 typed body).",
+        "description": "GET /v1/admin/overview - the data endpoint behind the overview page:\nalert/case counts for the tenant env.\nOverview counters for the compliance admin landing page (typed body).",
         "required": [
           "alerts_open",
           "cases_open",
@@ -1339,6 +1420,64 @@
           }
         }
       },
+      "BusinessEntityResponse": {
+        "type": "object",
+        "description": "A business entity as returned by the business reads.",
+        "required": [
+          "id",
+          "customer_id",
+          "legal_name",
+          "status"
+        ],
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "legal_name": {
+            "type": "string"
+          },
+          "registration_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "BusinessSignatoryResponse": {
+        "type": "object",
+        "description": "A business signatory as returned by the reads.",
+        "required": [
+          "id",
+          "entity_id",
+          "identity_ref",
+          "role"
+        ],
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "identity_ref": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      },
       "ButtonType": {
         "type": "string",
         "description": "Button visual style.",
@@ -1535,6 +1674,26 @@
           "vertical",
           "horizontal"
         ]
+      },
+      "CreateBusinessEntityRequest": {
+        "type": "object",
+        "description": "Request body for opening a business entity record - the business\ncustomer id arrives in the path (`/v1/customers/{id}/business`).",
+        "required": [
+          "legal_name"
+        ],
+        "properties": {
+          "legal_name": {
+            "type": "string",
+            "description": "The entity's registered legal name."
+          },
+          "registration_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity registration reference (a registry id, never a document)."
+          }
+        }
       },
       "CreateKycRequest": {
         "type": "object",
@@ -1830,6 +1989,24 @@
           },
           "window": {
             "type": "string"
+          }
+        }
+      },
+      "NameSignatoryRequest": {
+        "type": "object",
+        "description": "Request body for naming the authorised signatory who acts for a business.",
+        "required": [
+          "identity_ref"
+        ],
+        "properties": {
+          "identity_ref": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2280,6 +2457,68 @@
           }
         }
       },
+      "RiskProfileUpserted": {
+        "type": "object",
+        "description": "Risk profile upserted.",
+        "required": [
+          "id",
+          "customer_id",
+          "rating",
+          "rationale"
+        ],
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The customer of the profile."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The profile row id."
+          },
+          "rating": {
+            "type": "string",
+            "description": "The assigned rating."
+          },
+          "rationale": {
+            "type": "string",
+            "description": "The analyst rationale."
+          }
+        }
+      },
+      "SanctionScreen": {
+        "type": "object",
+        "description": "One sanctions screen row.",
+        "required": [
+          "id",
+          "result",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Screen instant."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The screen row id."
+          },
+          "result": {
+            "type": "string",
+            "description": "The screen result."
+          },
+          "watchlist_snapshot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The watchlist snapshot document."
+          }
+        }
+      },
       "SduiWidget": {
         "oneOf": [
           {
@@ -2683,68 +2922,6 @@
             }
           }
         ]
-      },
-      "RiskProfileUpserted": {
-        "type": "object",
-        "description": "Risk profile upserted.",
-        "required": [
-          "id",
-          "customer_id",
-          "rating",
-          "rationale"
-        ],
-        "properties": {
-          "customer_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The customer of the profile."
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The profile row id."
-          },
-          "rating": {
-            "type": "string",
-            "description": "The assigned rating."
-          },
-          "rationale": {
-            "type": "string",
-            "description": "The analyst rationale."
-          }
-        }
-      },
-      "SanctionScreen": {
-        "type": "object",
-        "description": "One sanctions screen row.",
-        "required": [
-          "id",
-          "result",
-          "created_at"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "Screen instant."
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The screen row id."
-          },
-          "result": {
-            "type": "string",
-            "description": "The screen result."
-          },
-          "watchlist_snapshot": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The watchlist snapshot document."
-          }
-        }
       },
       "TestPolicySetBody": {
         "type": "object",

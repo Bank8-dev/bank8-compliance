@@ -535,6 +535,229 @@ pub async fn upsert_risk_profile(
     Ok(Json(payload))
 }
 
+// ── Business onboarding (Business Earn) ───────────────────────────────────
+
+/// A business entity as returned by the business reads.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BusinessEntityResponse {
+    pub id: Uuid,
+    pub customer_id: Uuid,
+    pub legal_name: String,
+    pub registration_ref: Option<String>,
+    pub status: String,
+}
+
+/// Request body for opening a business entity record - the business
+/// customer id arrives in the path (`/v1/customers/{id}/business`).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateBusinessEntityRequest {
+    /// The entity's registered legal name.
+    pub legal_name: String,
+    /// The entity registration reference (a registry id, never a document).
+    #[serde(default)]
+    pub registration_ref: Option<String>,
+}
+
+/// Request body for naming the authorised signatory who acts for a business.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NameSignatoryRequest {
+    pub identity_ref: String,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+/// A business signatory as returned by the reads.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BusinessSignatoryResponse {
+    pub id: Uuid,
+    pub entity_id: Uuid,
+    pub identity_ref: String,
+    pub role: String,
+}
+
+fn row_to_business(row: &sqlx::postgres::PgRow) -> BusinessEntityResponse {
+    BusinessEntityResponse {
+        id: row.get("id"),
+        customer_id: row.get("customer_id"),
+        legal_name: row.get("legal_name"),
+        registration_ref: row.get("registration_ref"),
+        status: row.get("status"),
+    }
+}
+
+/// `POST /v1/customers/{id}/business` - open a business entity record: the
+/// business analogue of creating a person's KYC record. A business customer
+/// opening an account starts here; the entity is `initiated` until verified.
+#[utoipa::path(
+    post,
+    path = "/v1/customers/{id}/business",
+    request_body = CreateBusinessEntityRequest,
+    responses((status = 200, body = BusinessEntityResponse)),
+)]
+pub async fn create_business_entity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(customer_id): Path<Uuid>,
+    Json(req): Json<CreateBusinessEntityRequest>,
+) -> Result<Json<BusinessEntityResponse>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:kyc:write"),
+    )
+    .await?;
+    if req.legal_name.trim().is_empty() {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a business entity needs a legal name".into(),
+        ));
+    }
+    let mut tx = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut tx, a.env_id()).await;
+    // One entity per business customer, idempotent: a re-open finds the
+    // same record rather than stacking a second.
+    let row = sqlx::query(
+        r#"INSERT INTO business_entities (env_id, customer_id, legal_name, registration_ref)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (env_id, customer_id) DO UPDATE
+              SET legal_name = EXCLUDED.legal_name,
+                  registration_ref = COALESCE(EXCLUDED.registration_ref, business_entities.registration_ref),
+                  updated_at = now()
+            RETURNING id, customer_id, legal_name, registration_ref, status"#,
+    )
+    .bind(a.env_id())
+    .bind(customer_id)
+    .bind(req.legal_name.trim())
+    .bind(req.registration_ref.as_deref().map(str::trim))
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(crate::errors::err_db)?;
+    let entity = row_to_business(&row);
+    tx.commit().await.map_err(crate::errors::err_db)?;
+    emit_event(
+        &state,
+        a.env_id(),
+        "bank8:compliance:business:initiated",
+        serde_json::to_value(&entity).unwrap_or_default(),
+    )
+    .await;
+    Ok(Json(entity))
+}
+
+/// `GET /v1/customers/{id}/business` - read a business customer's entity.
+#[utoipa::path(get, path = "/v1/customers/{id}/business", responses((status = 200, body = BusinessEntityResponse)))]
+pub async fn get_business_entity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(customer_id): Path<Uuid>,
+) -> Result<Json<BusinessEntityResponse>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:kyc:read"),
+    )
+    .await?;
+    let mut conn = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut conn, a.env_id()).await;
+    let row = sqlx::query(
+        r#"SELECT id, customer_id, legal_name, registration_ref, status
+             FROM business_entities WHERE env_id = $1 AND customer_id = $2"#,
+    )
+    .bind(a.env_id())
+    .bind(customer_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(crate::errors::err_db)?;
+    let Some(row) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            format!("no business entity for customer {customer_id}"),
+        ));
+    };
+    Ok(Json(row_to_business(&row)))
+}
+
+/// `POST /v1/customers/{id}/signatories` - name the authorised signatory
+/// who acts for a business. Identity by `sentin8-secrets://` reference only;
+/// idempotent per (entity, identity_ref).
+#[utoipa::path(
+    post,
+    path = "/v1/customers/{id}/signatories",
+    request_body = NameSignatoryRequest,
+    responses((status = 200, body = BusinessSignatoryResponse)),
+)]
+pub async fn name_business_signatory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(customer_id): Path<Uuid>,
+    Json(req): Json<NameSignatoryRequest>,
+) -> Result<Json<BusinessSignatoryResponse>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:kyc:write"),
+    )
+    .await?;
+    if !req.identity_ref.starts_with("sentin8-secrets://") {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "identity_ref must be a sentin8-secrets:// reference - plaintext identity data is never stored".into(),
+        ));
+    }
+    let mut tx = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut tx, a.env_id()).await;
+    let entity_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM business_entities WHERE env_id = $1 AND customer_id = $2",
+    )
+    .bind(a.env_id())
+    .bind(customer_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(crate::errors::err_db)?;
+    let Some(entity_id) = entity_id else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            format!("no business entity for customer {customer_id}; open one first"),
+        ));
+    };
+    let role = req.role.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or("authorised");
+    let row = sqlx::query(
+        r#"INSERT INTO business_signatories (env_id, entity_id, identity_ref, role)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (entity_id, identity_ref) DO UPDATE
+              SET role = EXCLUDED.role
+            RETURNING id, entity_id, identity_ref, role"#,
+    )
+    .bind(a.env_id())
+    .bind(entity_id)
+    .bind(&req.identity_ref)
+    .bind(role)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(crate::errors::err_db)?;
+    let signatory = BusinessSignatoryResponse {
+        id: row.get("id"),
+        entity_id: row.get("entity_id"),
+        identity_ref: row.get("identity_ref"),
+        role: row.get("role"),
+    };
+    tx.commit().await.map_err(crate::errors::err_db)?;
+    emit_event(
+        &state,
+        a.env_id(),
+        "bank8:compliance:business:signatory:named",
+        serde_json::to_value(&signatory).unwrap_or_default(),
+    )
+    .await;
+    Ok(Json(signatory))
+}
+
 // ── Alerts ────────────────────────────────────────────────────────────────
 
 /// `GET /v1/alerts` - list alerts, optionally by status.
