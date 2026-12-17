@@ -55,4 +55,4 @@ utoipa = { version = "5", features = ["chrono", "uuid", "decimal"] }
 # Pinned by tag like every other shared SDK, NOT by path: CI checks out one
 # repository, so a path dependency into a sibling directory cannot resolve and
 # the build gate fails before a single test runs.
-bank8-policy-harness = { git = "https://github.com/Bank8-dev/bank8-policy-harness", tag = "harness-v1.0.0" }
+bank8-policy-harness = { git = "https://github.com/Bank8-dev/bank8-policy-harness", tag = "harness-v1.0.3" }
