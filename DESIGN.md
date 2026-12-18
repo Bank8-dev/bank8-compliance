@@ -209,7 +209,12 @@ opened without a scene stays `pending` for an operator to check. A referral is
 a real state the customer sees, not an error; it holds the application on the
 operator's onboarding queue (`GET /v1/admin/onboarding`) until an operator
 approves or rejects it (`POST /v1/onboarding/applications/{id}/decide`), and a
-decided application is terminal - a second decision is refused.
+decided application is terminal - a second decision is refused. The operator
+console shows the queue as an SDUI page (`GET /v1/admin/ui/onboarding`,
+registered beside the alert and case queues): the applicant, the identity
+check's outcome, the state, the reason and when it arrived, newest first - a
+referred application is the row with a customer waiting on the other end. The
+admin console carries the compliance read and write scopes for that queue.
 
 An approved application issues its first account in the currency the applicant
 named, through the ledger's public API and the `bank8-compliance-ledger`

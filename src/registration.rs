@@ -157,6 +157,15 @@ const ADMIN_UI_PAGES: &[AdminUiPage] = &[
         data_endpoint: "/v1/admin/overview",
         icon: "0xe2c8",
     },
+    // The operator's onboarding queue (DEM-5, BRD-10): a referred
+    // application waits here for an operator decision.
+    AdminUiPage {
+        route: "onboarding",
+        label: "Onboarding",
+        ui_endpoint: "/v1/admin/ui/onboarding",
+        data_endpoint: "/v1/admin/onboarding",
+        icon: "0xe7f8",
+    },
     // Sentin8:Policy admin surface (§3.6, post pattern).
     AdminUiPage {
         route: "policy-sets",

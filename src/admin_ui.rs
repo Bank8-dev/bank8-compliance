@@ -54,6 +54,7 @@ pub async fn get_admin_ui(
         "overview" => overview_page(),
         "alerts" => alerts_page(),
         "cases" => cases_page(),
+        "onboarding" => onboarding_page(),
         // ── Policy Studio (design §3.7) - shared page constructors; the
         // guard guarantees `Some` (§3.7 dispatch).
         p if sentin8::sdui::policy_page("bank8:compliance", p).is_some() => {
@@ -94,6 +95,76 @@ fn alerts_page() -> AdminUiPage {
                 SduiWidget::Text(WidgetText { text: "Filter by source (sanctions/monitoring/risk breach), status, and subject rating - an alert is raised at most once per (subject, rule, window).".into(), text_type: WidgetTextType::Body, align: TextAlign::Left, max_lines: None }),
             ],
             actions: vec![],
+        }))
+        .build()
+}
+
+/// The operator's onboarding queue (DEM-5, BRD-10): every application,
+/// newest first, with the referral held for an operator in plain words.
+///
+/// The data endpoint is `/v1/admin/onboarding`; the table lists the
+/// applicant, the identity check's outcome, the state and when it arrived.
+/// A referred application is the queue's priority - the one state with a
+/// customer waiting on the other end.
+pub fn onboarding_page() -> AdminUiPage {
+    AdminPage::new("Onboarding Queue")
+        .widget(SduiWidget::Card(WidgetCard {
+            title: Some("Applications".into()),
+            subtitle: None,
+            children: vec![SduiWidget::Text(WidgetText {
+                text: "Every account application, newest first. A referred application is held for an operator: approve or reject it and the customer sees the decision on the page at their next check."
+                    .into(),
+                text_type: WidgetTextType::Body,
+                align: TextAlign::Left,
+                max_lines: None,
+            })],
+            actions: vec![],
+        }))
+        .widget(SduiWidget::DataTable(WidgetDataTable {
+            columns: vec![
+                WidgetDataTableColumn {
+                    key: "display_name".into(),
+                    label: "Applicant".into(),
+                    sortable: false,
+                    width: None,
+                    format: None,
+                },
+                WidgetDataTableColumn {
+                    key: "status".into(),
+                    label: "Status".into(),
+                    sortable: true,
+                    width: None,
+                    format: None,
+                },
+                WidgetDataTableColumn {
+                    key: "document_check".into(),
+                    label: "Document".into(),
+                    sortable: false,
+                    width: None,
+                    format: None,
+                },
+                WidgetDataTableColumn {
+                    key: "reason".into(),
+                    label: "Reason".into(),
+                    sortable: false,
+                    width: None,
+                    format: None,
+                },
+                WidgetDataTableColumn {
+                    key: "created_at".into(),
+                    label: "Applied".into(),
+                    sortable: true,
+                    width: None,
+                    format: Some("datetime".into()),
+                },
+            ],
+            data_endpoint: "/onboarding".into(),
+            sortable: true,
+            filterable: true,
+            page_size: 20,
+            empty_message: Some("No onboarding applications yet.".into()),
+            row_link: None,
+            row_actions: vec![],
         }))
         .build()
 }
@@ -185,4 +256,39 @@ pub async fn admin_overview(
         suspicious_activities: suspicious,
         service: "bank8:compliance".into(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_onboarding_queue_page_lists_the_operator_queue() {
+        // DEM-5: the operator works a queue of referrals. The page is the
+        // queue's own view - its rows carry the applicant, the state and the
+        // reason, and the data endpoint is the admin onboarding list the
+        // console fetches.
+        let page = onboarding_page();
+        assert_eq!(page.title, "Onboarding Queue");
+        let table = page
+            .widgets
+            .iter()
+            .find_map(|w| match w {
+                SduiWidget::DataTable(t) => Some(t),
+                _ => None,
+            })
+            .expect("the onboarding queue page carries a data table");
+        assert_eq!(table.data_endpoint, "/onboarding");
+        let keys: Vec<&str> = table.columns.iter().map(|c| c.key.as_str()).collect();
+        for key in [
+            "display_name",
+            "status",
+            "document_check",
+            "reason",
+            "created_at",
+        ] {
+            assert!(keys.contains(&key), "the onboarding queue lists {key}");
+        }
+        assert!(table.empty_message.is_some(), "an empty queue says so");
+    }
 }
