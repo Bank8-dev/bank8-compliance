@@ -270,6 +270,27 @@ CREATE POLICY suspicious_dml ON compliance.suspicious_activities
     USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
     WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 
+-- Sandbox simulations (SIM-5): what the identity verification simulator
+-- scripted for one applicant. Kept so a demonstration's scripted answers are
+-- auditable after the fact - never a compliance record and never a real
+-- check.
+CREATE TABLE IF NOT EXISTS compliance.sandbox_simulations (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    env_id          UUID NOT NULL,
+    simulation_type TEXT NOT NULL,
+    input           JSONB NOT NULL DEFAULT '{}',
+    result          JSONB NOT NULL DEFAULT '{}',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_compliance_sandbox_simulations_env
+    ON compliance.sandbox_simulations (env_id);
+ALTER TABLE compliance.sandbox_simulations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compliance.sandbox_simulations FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS sandbox_simulations_dml ON compliance.sandbox_simulations;
+CREATE POLICY sandbox_simulations_dml ON compliance.sandbox_simulations
+    USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
+    WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
+
 -- ── Local outbox (DBX, architecture-principles §6.7) ─────────────────────
 -- Producer path: compliance rows are appended to the outbox in the SAME
 -- transaction as the domain change; the shell's post-commit relay pushes

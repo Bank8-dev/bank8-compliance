@@ -10,6 +10,7 @@
 //! gate) → same-transaction tenant context → explicit `WHERE env_id`
 //! (defense-in-depth) → commit → emit (membus → bus, DESIGN.md §2).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::{
@@ -726,7 +727,12 @@ pub async fn name_business_signatory(
             format!("no business entity for customer {customer_id}; open one first"),
         ));
     };
-    let role = req.role.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or("authorised");
+    let role = req
+        .role
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .unwrap_or("authorised");
     let row = sqlx::query(
         r#"INSERT INTO business_signatories (env_id, entity_id, identity_ref, role)
             VALUES ($1, $2, $3, $4)
@@ -1366,4 +1372,187 @@ pub struct SanctionScreen {
     pub watchlist_snapshot: Option<String>,
     /// Screen instant.
     pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+// ── The identity verification simulator (SIM-5) ─────────────────────────────
+
+/// One run of the identity verification simulator: a scripted applicant, read
+/// through the ISO/IEC 18013-5 mobile document presentation.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct IdentityVerificationSimulateRequest {
+    /// The scene the applicant plays: `approve`, `refer` or `reject`.
+    pub scene: String,
+    /// The document type presented: `org.iso.18013.5.1.mDL` (a mobile driving
+    /// licence) or `org.iso.23220.1.pid` (a mobile identity document).
+    pub doc_type: String,
+    /// How the holder's device is engaged: `nfc`, `qr`, `wifi_aware` or `ble`.
+    pub device_engagement: String,
+    /// The data elements the verifier asks for.
+    #[serde(default)]
+    pub elements: Vec<String>,
+}
+
+/// The simulator's answer: what the document check and the liveness result
+/// say, and the outcome the onboarding consumes.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IdentityVerificationSimulateResponse {
+    pub id: Uuid,
+    pub simulation_type: String,
+    /// Always `true`: the simulator never contacts a real identity verifier.
+    pub simulated: bool,
+    pub scene: String,
+    pub outcome: String,
+    pub document_check: String,
+    pub liveness: String,
+    /// The document type the presentation carried.
+    pub doc_type: String,
+    /// The elements the verifier actually read (never more than it asked
+    /// for).
+    pub elements: BTreeMap<String, String>,
+    /// The plain-word reason when the outcome is not an approval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// `POST /v1/sandbox/identity/verify` - play one scripted applicant through
+/// the ISO/IEC 18013-5 mobile document presentation.
+///
+/// The simulator holds no authority of its own: it runs the standard's
+/// message flow (device engagement, `DeviceRequest`, `DeviceResponse`, the
+/// verifier's checks) against a scripted document, and answers a document
+/// check and a liveness result. It is reachable only where the sandbox
+/// feature gate is on, and it records what it scripted, so a demonstration's
+/// scripted answers stay auditable.
+#[utoipa::path(
+    post,
+    path = "/v1/sandbox/identity/verify",
+    request_body = IdentityVerificationSimulateRequest,
+    responses(
+        (status = 200, description = "The document check, the liveness result and the outcome", body = IdentityVerificationSimulateResponse),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Missing bank8:compliance:sandbox:write"),
+        (status = 422, description = "Unknown scene, document type, engagement method or element"),
+        (status = 503, description = "The sandbox feature gate is off"),
+    ),
+    security(("bank8:compliance:sandbox:write" = [])),
+    tag = "sandbox",
+)]
+pub async fn sandbox_verify_identity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IdentityVerificationSimulateRequest>,
+) -> Result<Json<IdentityVerificationSimulateResponse>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    if !state.config.sandbox {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the sandbox feature gate is off".into(),
+        ));
+    }
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:sandbox:write"),
+    )
+    .await?;
+
+    use crate::identity_verification_simulator as sim;
+    let scene = sim::Scene::parse(&req.scene).ok_or((
+        StatusCode::UNPROCESSABLE_ENTITY,
+        format!(
+            "unknown scene '{}': expected one of approve, refer, reject",
+            req.scene
+        ),
+    ))?;
+    // The elements default to the standard's identity set when the caller
+    // names none.
+    let requested: Vec<String> = if req.elements.is_empty() {
+        sim::MDL_ELEMENTS.iter().map(|s| s.to_string()).collect()
+    } else {
+        req.elements.clone()
+    };
+    let element_refs: Vec<&str> = requested.iter().map(String::as_str).collect();
+    let request = sim::build_device_request(&req.device_engagement, &req.doc_type, &element_refs)
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+
+    // The scripted applicant's document, and the presentation the holder's
+    // device answers with - the standard's own exchange, run for real.
+    let mut subject = BTreeMap::new();
+    match scene {
+        sim::Scene::Reject => {
+            // A document that does not match: the presented fields are the
+            // wrong ones, so the verifier's element check fails.
+            subject.insert("family_name".into(), "Mismatch".into());
+        }
+        _ => {
+            subject.insert("family_name".into(), "Applicant".into());
+            subject.insert("given_name".into(), "Avery".into());
+            subject.insert("birth_date".into(), "1990-01-01".into());
+            subject.insert("document_number".into(), "DL-123456".into());
+            subject.insert("issuing_authority".into(), "Registry".into());
+            subject.insert("expiry_date".into(), "2030-01-01".into());
+            subject.insert("age_over_18".into(), "true".into());
+        }
+    }
+    let response = sim::present_document(&request, &subject);
+    let verified = sim::verify_response(&request, &response);
+    let scripted = sim::scripted_verification(scene);
+    // A response the verifier refuses cannot yield a live document check,
+    // whatever the scene intended: the verifier's own answer wins.
+    let (document_check, elements, outcome, reason) = match verified {
+        Ok(v) => (
+            scripted.document_check.as_str().to_string(),
+            v.elements,
+            scripted.outcome.as_str().to_string(),
+            scripted.reason.clone(),
+        ),
+        Err(e) => (
+            sim::DocumentCheck::Failed.as_str().to_string(),
+            BTreeMap::new(),
+            sim::Outcome::Rejected.as_str().to_string(),
+            Some(e.to_string()),
+        ),
+    };
+
+    let env_id = a.env_id();
+    let mut conn = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut conn, env_id).await;
+    let input = serde_json::to_value(&req).unwrap_or(serde_json::Value::Null);
+    let result = serde_json::json!({
+        "scene": req.scene,
+        "doc_type": req.doc_type,
+        "outcome": outcome,
+        "document_check": document_check,
+        "liveness": scripted.liveness.as_str(),
+    });
+    let row = sqlx::query(
+        r#"INSERT INTO sandbox_simulations (env_id, simulation_type, input, result)
+           VALUES ($1, 'identity_verification', $2, $3)
+           RETURNING id, created_at"#,
+    )
+    .bind(env_id)
+    .bind(&input)
+    .bind(&result)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(crate::errors::err_db)?;
+    let id: Uuid = row.get("id");
+    let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
+    conn.commit().await.map_err(crate::errors::err_db)?;
+
+    Ok(Json(IdentityVerificationSimulateResponse {
+        id,
+        simulation_type: "identity_verification".into(),
+        simulated: true,
+        scene: scene.as_str().to_string(),
+        outcome,
+        document_check,
+        liveness: scripted.liveness.as_str().to_string(),
+        doc_type: req.doc_type,
+        elements,
+        reason,
+        created_at,
+    }))
 }

@@ -88,6 +88,12 @@ const ADMIN_SCOPES: &[AdminScope] = &[
         role: "bank8:compliance:admin",
         scope: "bank8:compliance:cases:write",
     },
+    // SIM-5: the identity verification simulator (a demonstration-only
+    // surface, behind the sandbox feature gate).
+    AdminScope::Typed {
+        role: "bank8:compliance:admin",
+        scope: "bank8:compliance:sandbox:write",
+    },
     // Policy-admin surface (policy design §3.6; principles §6.0b per-service scope).
     AdminScope::Typed {
         role: "bank8:compliance:admin",
@@ -201,6 +207,11 @@ pub const SCOPE_MIRROR_POLICIES: &str = concat!(
     "permit(principal, action == Action::\"bank8:compliance:cases:write\", resource) when { principal.scopes.contains(\"sentin8:sys:admin\") };\n",
     "permit(principal, action == Action::\"bank8:compliance:cases:write\", resource) when { principal.scopes.contains(\"sentin8:sys:org:admin\") };\n",
     "permit(principal, action == Action::\"bank8:compliance:cases:write\", resource) when { principal.scopes.contains(\"sentin8:sys:env:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:sandbox:write\", resource) when { principal.scopes.contains(\"bank8:compliance:sandbox:write\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:sandbox:write\", resource) when { principal.scopes.contains(\"bank8:compliance:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:sandbox:write\", resource) when { principal.scopes.contains(\"sentin8:sys:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:sandbox:write\", resource) when { principal.scopes.contains(\"sentin8:sys:org:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:sandbox:write\", resource) when { principal.scopes.contains(\"sentin8:sys:env:admin\") };\n",
 );
 
 const POLICIES: &[PolicySetDecl] = &[PolicySetDecl {

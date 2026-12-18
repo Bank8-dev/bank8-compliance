@@ -86,6 +86,13 @@ pub fn routes(router: axum::Router<AppState>, state: AppState) -> axum::Router<A
         )
         .route("/v1/alerts/{id}/case", post(handlers::open_case))
         .route("/v1/rules", get(handlers::list_rules))
+        // The identity verification simulator (SIM-5, DESIGN.md "The identity
+        // verification simulator"): plays one scripted applicant through the
+        // ISO/IEC 18013-5 mobile document presentation.
+        .route(
+            "/v1/sandbox/identity/verify",
+            post(handlers::sandbox_verify_identity),
+        )
         .route("/v1/cases/{id}", get(handlers::get_case))
         .route("/v1/cases/{id}/evidence", get(handlers::get_case_evidence))
         .route("/v1/cases/{id}/conclude", post(handlers::conclude_case))

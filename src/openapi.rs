@@ -50,6 +50,7 @@ use crate::handlers;
         handlers::dismiss_case,
         handlers::conclude_case,
         handlers::list_rules,
+        handlers::sandbox_verify_identity,
     ),
     components(schemas(
         handlers::KycResponse,
@@ -69,6 +70,8 @@ use crate::handlers;
         handlers::ConcludeCaseRequest,
         handlers::MonitoringRuleResponse,
         handlers::UpdateAlertStatusRequest,
+        handlers::IdentityVerificationSimulateRequest,
+        handlers::IdentityVerificationSimulateResponse,
     )),
     security(),
     tags(

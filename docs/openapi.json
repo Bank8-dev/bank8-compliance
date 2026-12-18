@@ -1154,6 +1154,55 @@
           }
         }
       }
+    },
+    "/v1/sandbox/identity/verify": {
+      "post": {
+        "tags": [
+          "sandbox"
+        ],
+        "summary": "`POST /v1/sandbox/identity/verify` - play one scripted applicant through\nthe ISO/IEC 18013-5 mobile document presentation.",
+        "description": "The simulator holds no authority of its own: it runs the standard's\nmessage flow (device engagement, `DeviceRequest`, `DeviceResponse`, the\nverifier's checks) against a scripted document, and answers a document\ncheck and a liveness result. It is reachable only where the sandbox\nfeature gate is on, and it records what it scripted, so a demonstration's\nscripted answers stay auditable.",
+        "operationId": "sandbox_verify_identity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityVerificationSimulateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The document check, the liveness result and the outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityVerificationSimulateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Missing bank8:compliance:sandbox:write"
+          },
+          "422": {
+            "description": "Unknown scene, document type, engagement method or element"
+          },
+          "503": {
+            "description": "The sandbox feature gate is off"
+          }
+        },
+        "security": [
+          {
+            "bank8:compliance:sandbox:write": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1928,6 +1977,102 @@
           "post",
           "put"
         ]
+      },
+      "IdentityVerificationSimulateRequest": {
+        "type": "object",
+        "description": "One run of the identity verification simulator: a scripted applicant, read\nthrough the ISO/IEC 18013-5 mobile document presentation.",
+        "required": [
+          "scene",
+          "doc_type",
+          "device_engagement"
+        ],
+        "properties": {
+          "device_engagement": {
+            "type": "string",
+            "description": "How the holder's device is engaged: `nfc`, `qr`, `wifi_aware` or `ble`."
+          },
+          "doc_type": {
+            "type": "string",
+            "description": "The document type presented: `org.iso.18013.5.1.mDL` (a mobile driving\nlicence) or `org.iso.23220.1.pid` (a mobile identity document)."
+          },
+          "elements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The data elements the verifier asks for."
+          },
+          "scene": {
+            "type": "string",
+            "description": "The scene the applicant plays: `approve`, `refer` or `reject`."
+          }
+        }
+      },
+      "IdentityVerificationSimulateResponse": {
+        "type": "object",
+        "description": "The simulator's answer: what the document check and the liveness result\nsay, and the outcome the onboarding consumes.",
+        "required": [
+          "id",
+          "simulation_type",
+          "simulated",
+          "scene",
+          "outcome",
+          "document_check",
+          "liveness",
+          "doc_type",
+          "elements",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "doc_type": {
+            "type": "string",
+            "description": "The document type the presentation carried."
+          },
+          "document_check": {
+            "type": "string"
+          },
+          "elements": {
+            "type": "object",
+            "description": "The elements the verifier actually read (never more than it asked\nfor).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "liveness": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plain-word reason when the outcome is not an approval."
+          },
+          "scene": {
+            "type": "string"
+          },
+          "simulated": {
+            "type": "boolean",
+            "description": "Always `true`: the simulator never contacts a real identity verifier."
+          },
+          "simulation_type": {
+            "type": "string"
+          }
+        }
       },
       "KycResponse": {
         "type": "object",

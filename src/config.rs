@@ -32,6 +32,10 @@ pub struct ComplianceConfig {
     /// Shared Auth client - constructed once so the discovery and JWKS
     /// caches are reused across every request.
     pub sentin8_auth_client: AuthClient,
+    /// Sandbox-only simulators (SIM-5): the identity verification simulator
+    /// answers only when this gate is on. Off by default, so a production
+    /// deployment never serves a scripted check as a real one.
+    pub sandbox: bool,
 }
 
 impl ComplianceConfig {
@@ -65,6 +69,11 @@ impl ComplianceConfig {
                     .unwrap_or_else(|_| cfg.sentin8_auth_issuer()),
                 ..Default::default()
             }),
+            sandbox: match env::var("BANK8_COMPLIANCE_FEATURE_SANDBOX") {
+                Ok(v) if v.is_empty() => false,
+                Ok(v) => matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"),
+                Err(_) => false,
+            },
         }
     }
 }

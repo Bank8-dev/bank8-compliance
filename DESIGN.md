@@ -169,6 +169,8 @@ env-scoped like every compliance table.
 |---|---|---|---|
 | Public | `POST/GET /v1/customers/{id}/kyc`, `POST/GET /v1/customers/{id}/beneficial-owners` (identity by `sentin8-secrets://` reference only - enforced at the handler), `POST /v1/customers/{id}/pep` (one live determination per KYC record), `POST /v1/customers/{id}/risk-profile` (mandatory rationale; PEP forces ≥ high), `POST/GET /v1/customers/{id}/business` (business onboarding: the entity record for a business customer), `POST /v1/customers/{id}/signatories` (the authorised signatory, identity by reference only), `GET /v1/alerts`, `POST /v1/alerts/{id}/status` (claim/review/close - guarded against terminal states), `POST /v1/alerts/{id}/case` (audited actor claim), `GET /v1/cases/{id}`, `GET /v1/cases/{id}/evidence` (alert + subject screens - read-only), `POST /v1/cases/{id}/conclude` (→ suspicious_activities + handoff), `POST /v1/cases/{id}/dismiss` (mandatory reason - no handoff, terminal), `GET /v1/rules` | `bank8:compliance:{kyc,alerts,cases}:{read,write}` via Shield | `bank8:compliance:{kyc:created,kyc:beneficial_owner:disclosed,kyc:pep:determined,kyc:risk_profile:upserted,business:initiated,business:signatory:named,alert:created,alert:updated,case:opened,case:dismissed,suspicious:detected}` |
 | Admin/SDUI | `GET /v1/admin/ui/{page}`, `GET /v1/admin/overview` | `bank8:compliance:admin` | - |
+| Sandbox | `POST /v1/sandbox/identity/verify` (SIM-5 - the identity verification simulator, behind the sandbox gate) | `bank8:compliance:sandbox:write` | - |
+
 
 `suspicious:detected` is emitted exactly once per (case, report kind) -
 the report kind validates against the shared `ReportKind` vocabulary
@@ -191,6 +193,39 @@ sequenceDiagram
     C->>B: suspicious:detected
     B-->>R: file STR/SAR/CTR
 ```
+
+**The identity verification simulator** (`identity_verification_simulator`,
+SIM-5). The simulator plays the two outside parties of an identity check:
+the holder presenting a mobile document and the verifier reading it. It is
+pure and deterministic - no I/O, no clock, no randomness - so every run of a
+scripted applicant produces the same result, and it is marked `SIMULATED`.
+
+The presentation exchange follows the ISO/IEC 18013-5 mobile document
+(`mdoc`) flow: the holder's device is engaged (`nfc`, `qr`, `wifi_aware` or
+`ble`); the verifier sends a `DeviceRequest` naming the document type (a
+mobile driving licence or a PID) and the elements it asks for; the holder
+answers with a `DeviceResponse` carrying the issuer-signed elements
+(`issuerSigned`) and the device-authenticated ones (`deviceSigned`); the
+verifier validates the response against its request.
+
+A response that does not answer the request exactly is refused rather than
+accepted: an over-disclosure (an element or namespace the verifier never
+asked for), a missing requested element, a failed status or an absent issuer
+signature. The verifier never trusts an element the holder was not asked
+for, and a refused response can never yield a live document check whatever
+the scene intended.
+
+The scripted scenes are `approve` (the document verifies and the
+presentation is live), `refer` (the document verifies but a field or the
+liveness needs an operator's review - the applicant is held for the operator
+console) and `reject` (the document does not match or the presentation is
+not live). Each answers a document check and a liveness result.
+
+The simulator holds no authority of its own and is reachable only where the
+sandbox feature gate is on (`BANK8_COMPLIANCE_FEATURE_SANDBOX`, off by
+default): a production deployment never serves a scripted check as a real
+one. Each run is recorded in `compliance.sandbox_simulations` (env-scoped,
+FORCE RLS) so a demonstration's scripted answers stay auditable.
 
 ## 5. Cross-Cutting Concerns
 

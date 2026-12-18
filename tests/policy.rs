@@ -27,9 +27,121 @@ const HANDLER_ACTIONS: &[&str] = &[
     "bank8:compliance:cases:write",
     "bank8:compliance:kyc:read",
     "bank8:compliance:kyc:write",
+    "bank8:compliance:sandbox:write",
 ];
 
 #[test]
 fn the_service_satisfies_the_platform_policy_contract() {
     bank8_policy_harness::assert_policy_contract(SERVICE, SCOPE_MIRROR_POLICIES, HANDLER_ACTIONS);
+}
+
+/// SIM-5: the identity verification simulator answers only behind the sandbox
+/// gate, and the presentation exchange it follows is the standard's own.
+#[test]
+fn the_identity_verification_simulator_is_gated_and_standard_shaped() {
+    let src = |name: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name))
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+
+    let config = src("src/config.rs");
+    assert!(
+        config.contains("BANK8_COMPLIANCE_FEATURE_SANDBOX") && config.contains("pub sandbox: bool"),
+        "the sandbox gate is off by default and read from the environment"
+    );
+
+    let handlers = src("src/handlers.rs");
+    let start = handlers
+        .find("pub async fn sandbox_verify_identity(")
+        .expect("the identity verification simulator handler");
+    let rest = &handlers[start..];
+    let end = rest.find("\n/// ").unwrap_or(rest.len());
+    let body = &rest[..end];
+    assert!(
+        body.contains("if !state.config.sandbox"),
+        "the simulator answers only when the sandbox gate is on"
+    );
+    assert!(
+        body.contains("bank8:compliance:sandbox:write"),
+        "the simulator is behind its own Shield action"
+    );
+    assert!(
+        body.contains("build_device_request(")
+            && body.contains("present_document(")
+            && body.contains("verify_response("),
+        "the standard's presentation exchange is run, not imitated"
+    );
+    assert!(
+        body.contains("INSERT INTO sandbox_simulations"),
+        "each run is recorded so a demonstration's scripted answers stay auditable"
+    );
+
+    let sim = src("src/identity_verification_simulator.rs");
+    assert!(
+        sim.contains("pub const SIMULATED: bool = true;"),
+        "the module is marked simulated for the exposure guard"
+    );
+    assert!(
+        sim.contains("org.iso.18013.5.1.mDL") && sim.contains("org.iso.23220.1.pid"),
+        "the document types are the standard's own"
+    );
+
+    let server = src("src/server.rs");
+    assert!(
+        server.contains("/v1/sandbox/identity/verify"),
+        "the simulator route is served"
+    );
+    let reg = src("src/registration.rs");
+    assert!(
+        reg.contains("scope: \"bank8:compliance:sandbox:write\""),
+        "the simulator scope is declared"
+    );
+}
+
+/// SIM-5: the verifier refuses an over-disclosure, a missing element and an
+/// unsigned response - the three ways a presentation can be wrong.
+#[test]
+fn the_verifier_refuses_a_presentation_that_does_not_answer_the_request() {
+    use bank8_compliance_server::identity_verification_simulator as sim;
+    use std::collections::BTreeMap;
+
+    let mut subject = BTreeMap::new();
+    subject.insert("family_name".to_string(), "Applicant".to_string());
+    subject.insert("given_name".to_string(), "Avery".to_string());
+
+    let request = sim::build_device_request("nfc", sim::DOC_TYPE_MDL, &["family_name"]).unwrap();
+    let response = sim::present_document(&request, &subject);
+    let verified = sim::verify_response(&request, &response).expect("the presentation verifies");
+    assert_eq!(
+        verified.elements.len(),
+        1,
+        "only the requested element is read"
+    );
+
+    // Over-disclosure: the holder adds an element the verifier never asked for.
+    let mut over = response.clone();
+    over.documents[0]
+        .issuer_signed
+        .name_spaces
+        .get_mut(sim::NS_MDL)
+        .unwrap()
+        .insert("given_name".into(), "Avery".into());
+    assert!(sim::verify_response(&request, &over).is_err());
+
+    // Missing element: the response omits what the request named.
+    let request2 =
+        sim::build_device_request("qr", sim::DOC_TYPE_MDL, &["family_name", "given_name"]).unwrap();
+    let mut missing = sim::present_document(&request2, &subject);
+    missing.documents[0]
+        .issuer_signed
+        .name_spaces
+        .get_mut(sim::NS_MDL)
+        .unwrap()
+        .remove("given_name");
+    assert!(sim::verify_response(&request2, &missing).is_err());
+
+    // Unsigned: the issuer's signature does not cover the elements.
+    let mut unsigned = response.clone();
+    unsigned.documents[0].issuer_signed.issuer_auth = false;
+    assert!(sim::verify_response(&request, &unsigned).is_err());
 }
