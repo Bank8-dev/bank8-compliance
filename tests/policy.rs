@@ -28,6 +28,8 @@ const HANDLER_ACTIONS: &[&str] = &[
     "bank8:compliance:kyc:read",
     "bank8:compliance:kyc:write",
     "bank8:compliance:sandbox:write",
+    "bank8:compliance:onboarding:read",
+    "bank8:compliance:onboarding:write",
 ];
 
 #[test]
@@ -144,4 +146,84 @@ fn the_verifier_refuses_a_presentation_that_does_not_answer_the_request() {
     let mut unsigned = response.clone();
     unsigned.documents[0].issuer_signed.issuer_auth = false;
     assert!(sim::verify_response(&request, &unsigned).is_err());
+}
+
+/// BRD-10: onboarding with identity verification - the application, its
+/// identity check, the operator decision and the account issuance on approval.
+#[test]
+fn onboarding_runs_the_identity_check_and_issues_accounts_on_approval() {
+    let src = |name: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name))
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let handlers = src("src/handlers.rs");
+    let start = handlers
+        .find("pub async fn create_onboarding_application(")
+        .expect("the onboarding application handler");
+    let rest = &handlers[start..];
+    let end = rest.find("\n/// ").unwrap_or(rest.len());
+    let body = &rest[..end];
+    assert!(
+        body.contains("bank8:compliance:onboarding:write"),
+        "the application is behind its own Shield action"
+    );
+    assert!(
+        body.contains("sim::scripted_verification(") && body.contains("sim::Scene::parse("),
+        "the identity check is the compliance service's own"
+    );
+    assert!(
+        body.contains("INSERT INTO onboarding_applications"),
+        "the application is recorded"
+    );
+    assert!(
+        body.contains("issue_account("),
+        "an approval issues the first account through the ledger's public API"
+    );
+
+    let issue_start = handlers
+        .find("async fn issue_account(")
+        .expect("the account issuance helper");
+    let issue = &handlers[issue_start..];
+    let issue_end = issue.find("\n/// ").unwrap_or(issue.len());
+    let issue_body = &issue[..issue_end];
+    assert!(
+        issue_body.contains("/v1/accounts") && issue_body.contains("/v1/products"),
+        "the issuance calls the ledger's public account and product routes"
+    );
+    assert!(
+        issue_body.contains("ledger_http"),
+        "the issuance presents the workload certificate transport"
+    );
+
+    let decide = handlers
+        .find("pub async fn decide_onboarding_application(")
+        .expect("the operator decision handler");
+    let decide_body = &handlers[decide..];
+    let decide_end = decide_body.find("\n/// ").unwrap_or(decide_body.len());
+    let d = &decide_body[..decide_end];
+    assert!(
+        d.contains("already '{current}'") || d.contains("already decided"),
+        "a decided application is terminal"
+    );
+    assert!(
+        d.contains("decided_by"),
+        "the operator who decided is recorded"
+    );
+
+    let server = src("src/server.rs");
+    assert!(
+        server.contains("/v1/onboarding/applications") && server.contains("/v1/admin/onboarding"),
+        "the onboarding routes are served"
+    );
+    let reg = src("src/registration.rs");
+    assert!(
+        reg.contains("scope: \"bank8:compliance:onboarding:write\"")
+            && reg.contains("bank8-compliance-ledger"),
+        "the onboarding scopes and the ledger workload grant are declared"
+    );
+    let sql = src("sql/init.sql");
+    assert!(
+        sql.contains("CREATE TABLE IF NOT EXISTS compliance.onboarding_applications"),
+        "the applications table exists"
+    );
 }

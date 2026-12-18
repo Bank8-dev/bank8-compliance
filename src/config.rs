@@ -36,6 +36,16 @@ pub struct ComplianceConfig {
     /// answers only when this gate is on. Off by default, so a production
     /// deployment never serves a scripted check as a real one.
     pub sandbox: bool,
+    /// The ledger's base URL - an onboarding application that is approved
+    /// issues its accounts through the ledger's public API. Derived from the
+    /// deployment domain, never hardcoded.
+    pub sentin8_ledger_url: String,
+    /// Certificate-presenting transport for the `bank8-compliance-ledger`
+    /// workload: the approval path issues accounts through the ledger's public
+    /// API, and the TLS handshake IS the identity. `None` means the transport
+    /// could not be built at boot, so an approval leaves the account issuance
+    /// owed rather than degrading to a weaker channel.
+    pub ledger_http: Option<reqwest::Client>,
 }
 
 impl ComplianceConfig {
@@ -74,6 +84,9 @@ impl ComplianceConfig {
                 Ok(v) => matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"),
                 Err(_) => false,
             },
+            sentin8_ledger_url: env::var("BANK8_LEDGER_URL")
+                .unwrap_or_else(|_| format!("https://{}", cfg.platform_domain("bank8:ledger"))),
+            ledger_http: None,
         }
     }
 }

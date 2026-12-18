@@ -51,6 +51,11 @@ use crate::handlers;
         handlers::conclude_case,
         handlers::list_rules,
         handlers::sandbox_verify_identity,
+        handlers::create_onboarding_application,
+        handlers::get_onboarding_application,
+        handlers::get_my_onboarding_application,
+        handlers::decide_onboarding_application,
+        handlers::list_onboarding_applications,
     ),
     components(schemas(
         handlers::KycResponse,
@@ -72,6 +77,9 @@ use crate::handlers;
         handlers::UpdateAlertStatusRequest,
         handlers::IdentityVerificationSimulateRequest,
         handlers::IdentityVerificationSimulateResponse,
+        handlers::OnboardingApplicationResponse,
+        handlers::CreateOnboardingApplicationRequest,
+        handlers::DecideOnboardingApplicationRequest,
     )),
     security(),
     tags(

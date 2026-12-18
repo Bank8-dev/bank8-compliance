@@ -10,8 +10,41 @@ use crate::handlers::{self, AppState};
 use axum::routing::{get, post};
 use std::sync::Arc;
 
+/// Build a certificate-presenting HTTP transport for `workload` (CERTFREE-4V,
+/// auth DESIGN §4.3f): mint-or-load the Acme-issued pair and wrap it in a
+/// reqwest client. The receiving service's TLS layer authenticates the
+/// handshake and the enroll-published registry map authorizes the scopes -
+/// no bearer token exists on this path.
+async fn build_workload_http(auth_issuer: &str, workload: &str) -> anyhow::Result<reqwest::Client> {
+    let cert = sentin8::auth::m2m::ensure_workload_certificate(
+        auth_issuer,
+        workload,
+        &sentin8::auth::m2m::platform_ca_path(),
+    )
+    .await?;
+    let mtls = sentin8::middleware::mtls::MtlsConfig::new(
+        &cert.ca_cert_path,
+        &cert.cert_path,
+        &cert.key_path,
+    );
+    sentin8::middleware::mtls::build_mtls_client(&mtls)
+        .map_err(|e| anyhow::anyhow!("workload '{workload}' transport: {e}"))
+}
+
 pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<AppState> {
-    let config = Arc::new(crate::config::ComplianceConfig::from_env());
+    let mut config = crate::config::ComplianceConfig::from_env();
+    // BRD-10: the approval path issues accounts through the ledger's public
+    // API with the `bank8-compliance-ledger` workload certificate (the TLS
+    // handshake IS the identity - no bearer token exists on this path). A
+    // failed mint leaves the transport absent, so an approval records the
+    // account issuance as owed rather than succeeding on a weaker channel.
+    match build_workload_http(&config.sentin8_auth_issuer, "bank8-compliance-ledger").await {
+        Ok(http) => config.ledger_http = Some(http),
+        Err(e) => {
+            tracing::warn!(error = %e, "compliance ledger transport unavailable - approved onboarding cannot issue accounts")
+        }
+    }
+    let config = Arc::new(config);
 
     // ── Sentin8:Policy (§4.2b - shell-owned boot): consume the engine the
     // shell booted in step 8 - no second engine, consumer, or credential
@@ -86,6 +119,25 @@ pub fn routes(router: axum::Router<AppState>, state: AppState) -> axum::Router<A
         )
         .route("/v1/alerts/{id}/case", post(handlers::open_case))
         .route("/v1/rules", get(handlers::list_rules))
+        // Onboarding with identity verification (BRD-10): a customer opens an
+        // account in the app; a referral holds it for the operator console.
+        .route(
+            "/v1/onboarding/applications",
+            post(handlers::create_onboarding_application)
+                .get(handlers::get_my_onboarding_application),
+        )
+        .route(
+            "/v1/onboarding/applications/{id}",
+            get(handlers::get_onboarding_application),
+        )
+        .route(
+            "/v1/onboarding/applications/{id}/decide",
+            post(handlers::decide_onboarding_application),
+        )
+        .route(
+            "/v1/admin/onboarding",
+            get(handlers::list_onboarding_applications),
+        )
         // The identity verification simulator (SIM-5, DESIGN.md "The identity
         // verification simulator"): plays one scripted applicant through the
         // ISO/IEC 18013-5 mobile document presentation.

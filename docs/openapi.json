@@ -110,6 +110,52 @@
         ]
       }
     },
+    "/v1/admin/onboarding": {
+      "get": {
+        "tags": [
+          "admin-ui"
+        ],
+        "summary": "`GET /v1/admin/onboarding` - the operator console's onboarding queue\n(BRD-10): every application, newest first, filterable by status. A\nreferral holds an application here for the operator.",
+        "operationId": "list_onboarding_applications",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "path",
+            "description": "Only this status: `pending`, `approved`, `referred` or `rejected`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Onboarding applications",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OnboardingApplicationResponse"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks the compliance admin scope"
+          }
+        },
+        "security": [
+          {
+            "bank8:compliance:alerts:read": []
+          }
+        ]
+      }
+    },
     "/v1/admin/overview": {
       "get": {
         "tags": [
@@ -1131,6 +1177,177 @@
         "security": []
       }
     },
+    "/v1/onboarding/applications": {
+      "get": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "`GET /v1/onboarding/applications` - the applicant's own application (the\nmost recent one), so the app can show a pending or approved state.",
+        "operationId": "get_my_onboarding_application",
+        "responses": {
+          "200": {
+            "description": "The applicant's latest application, when one exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingApplicationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No application yet"
+          }
+        },
+        "security": [
+          {
+            "bank8:compliance:onboarding:read": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "`POST /v1/onboarding/applications` - a customer opens an account in the\napp: personal details, an identity check, and an account issued on\napproval (BRD-10).",
+        "description": "The identity check is the one the compliance service performs: the\nscripted scene is the demo's stand-in (`approve` - the document verified\nand the presentation was live; `refer` - a field or the liveness needs an\noperator's review, so the application is held for the operator console;\n`reject` - the document does not match, terminal). Omitted, the\napplication stays `pending` for an operator to check.\n\nAn approved application issues its first account through the ledger's\npublic API when a currency was named and the ledger transport is\nprovisioned; a ledger that refuses or cannot be reached leaves the\napplication approved with the account issuance owed, never lost. A\nreferral is a real state the customer sees, not an error.",
+        "operationId": "create_onboarding_application",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOnboardingApplicationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The application and its identity check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingApplicationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Missing bank8:compliance:onboarding:write"
+          },
+          "422": {
+            "description": "Missing details or an unknown identity scene"
+          }
+        },
+        "security": [
+          {
+            "bank8:compliance:onboarding:write": []
+          }
+        ]
+      }
+    },
+    "/v1/onboarding/applications/{id}": {
+      "get": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "`GET /v1/onboarding/applications/{id}` - one application and its state.",
+        "operationId": "get_onboarding_application",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Onboarding application id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The application",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingApplicationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Application not found"
+          }
+        },
+        "security": [
+          {
+            "bank8:compliance:onboarding:read": []
+          }
+        ]
+      }
+    },
+    "/v1/onboarding/applications/{id}/decide": {
+      "post": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "`POST /v1/onboarding/applications/{id}/decide` - the operator's decision\non a referred (or pending) application: approve it (issuing its first\naccount when a currency is owed) or reject it.",
+        "operationId": "decide_onboarding_application",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Onboarding application id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideOnboardingApplicationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The decided application",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingApplicationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Application not found"
+          },
+          "409": {
+            "description": "The application is already decided"
+          },
+          "422": {
+            "description": "Unknown decision"
+          }
+        },
+        "security": [
+          {
+            "bank8:compliance:onboarding:write": []
+          }
+        ]
+      }
+    },
     "/v1/rules": {
       "get": {
         "tags": [
@@ -1748,6 +1965,82 @@
         "type": "object",
         "description": "Request body for creating a KYC record - the customer id arrives in\nthe path (`/v1/customers/{id}/kyc`); the body carries no duplicate of\nit."
       },
+      "CreateOnboardingApplicationRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/onboarding/applications`: a customer opens an\naccount in the app.",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The currency the applicant wants their first account in. Required to\nissue an account on approval; omitted, the account issuance is owed."
+          },
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The applicant's ledger customer id, once the app has one."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "The applicant's personal details: the name they gave."
+          },
+          "document_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A platform reference for the identity document (a reference, never\nbytes or plaintext identity numbers)."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The applicant's contact email."
+          },
+          "idempotency_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The applicant's idempotency key. Repeated, it returns the original\napplication rather than opening a second one."
+          },
+          "identity_scene": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The identity check's scene: `approve`, `refer` or `reject`. When\nomitted the application stays `pending` until an operator checks it."
+          }
+        }
+      },
+      "DecideOnboardingApplicationRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/onboarding/applications/{id}/decide`: the\noperator's decision on a referred application.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "`approve` or `reject`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, in the operator's plain words."
+          }
+        }
+      },
       "Decision": {
         "oneOf": [
           {
@@ -2152,6 +2445,75 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "OnboardingApplicationResponse": {
+        "type": "object",
+        "description": "One onboarding application as the API returns it.",
+        "required": [
+          "id",
+          "display_name",
+          "document_check",
+          "liveness",
+          "status",
+          "account_ids",
+          "created_at"
+        ],
+        "properties": {
+          "account_ids": {
+            "description": "The accounts issued on approval (their ledger ids)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The applicant's ledger customer id, once one is linked."
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The operator who decided a referral, when one did."
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "document_check": {
+            "type": "string",
+            "description": "The identity check's document result."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "liveness": {
+            "type": "string",
+            "description": "The identity check's liveness result."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the application is where it is, in plain words."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `approved`, `referred` or `rejected`."
           }
         }
       },

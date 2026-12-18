@@ -61,6 +61,13 @@ const M2M_GRANTS: &[M2mGrant] = &[
         workload: "compliance-worker",
         scopes: &["sentin8:bus:consume"],
     },
+    // BRD-10: the approval path issues an approved applicant's first account
+    // through the ledger's public API. The certificate is the identity - no
+    // bearer exists on this path.
+    M2mGrant {
+        workload: "bank8-compliance-ledger",
+        scopes: &["bank8:ledger:accounts:write", "bank8:ledger:products:read"],
+    },
 ];
 
 const ADMIN_SCOPES: &[AdminScope] = &[
@@ -93,6 +100,16 @@ const ADMIN_SCOPES: &[AdminScope] = &[
     AdminScope::Typed {
         role: "bank8:compliance:admin",
         scope: "bank8:compliance:sandbox:write",
+    },
+    // BRD-10: onboarding with identity verification - the application, its
+    // identity check and the operator's decision on a referral.
+    AdminScope::Typed {
+        role: "bank8:compliance:admin",
+        scope: "bank8:compliance:onboarding:read",
+    },
+    AdminScope::Typed {
+        role: "bank8:compliance:admin",
+        scope: "bank8:compliance:onboarding:write",
     },
     // Policy-admin surface (policy design §3.6; principles §6.0b per-service scope).
     AdminScope::Typed {
@@ -212,6 +229,16 @@ pub const SCOPE_MIRROR_POLICIES: &str = concat!(
     "permit(principal, action == Action::\"bank8:compliance:sandbox:write\", resource) when { principal.scopes.contains(\"sentin8:sys:admin\") };\n",
     "permit(principal, action == Action::\"bank8:compliance:sandbox:write\", resource) when { principal.scopes.contains(\"sentin8:sys:org:admin\") };\n",
     "permit(principal, action == Action::\"bank8:compliance:sandbox:write\", resource) when { principal.scopes.contains(\"sentin8:sys:env:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:read\", resource) when { principal.scopes.contains(\"bank8:compliance:onboarding:read\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:read\", resource) when { principal.scopes.contains(\"bank8:compliance:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:read\", resource) when { principal.scopes.contains(\"sentin8:sys:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:read\", resource) when { principal.scopes.contains(\"sentin8:sys:org:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:read\", resource) when { principal.scopes.contains(\"sentin8:sys:env:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:write\", resource) when { principal.scopes.contains(\"bank8:compliance:onboarding:write\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:write\", resource) when { principal.scopes.contains(\"bank8:compliance:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:write\", resource) when { principal.scopes.contains(\"sentin8:sys:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:write\", resource) when { principal.scopes.contains(\"sentin8:sys:org:admin\") };\n",
+    "permit(principal, action == Action::\"bank8:compliance:onboarding:write\", resource) when { principal.scopes.contains(\"sentin8:sys:env:admin\") };\n",
 );
 
 const POLICIES: &[PolicySetDecl] = &[PolicySetDecl {

@@ -270,6 +270,48 @@ CREATE POLICY suspicious_dml ON compliance.suspicious_activities
     USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
     WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 
+-- Onboarding applications (BRD-10): a customer opens an account in the app.
+-- The applicant's personal details, the identity check's result and the
+-- accounts issued on approval. A referral holds the application for the
+-- operator console (status `referred`); a rejection is terminal (`rejected`).
+CREATE TABLE IF NOT EXISTS compliance.onboarding_applications (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    env_id          UUID NOT NULL,
+    -- The applicant's ledger customer id, held by value: cross-service
+    -- identity is by value, never a foreign key.
+    customer_id     UUID,
+    display_name    TEXT NOT NULL,
+    email           TEXT,
+    -- The document the identity check read (a reference, never bytes).
+    document_ref    TEXT,
+    -- The identity check's answer: the document check and the liveness.
+    document_check  TEXT NOT NULL DEFAULT 'not_checked'
+                    CHECK (document_check IN ('not_checked', 'verified', 'needs_review', 'failed')),
+    liveness        TEXT NOT NULL DEFAULT 'not_checked'
+                    CHECK (liveness IN ('not_checked', 'live', 'not_live')),
+    status          TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'approved', 'referred', 'rejected')),
+    -- Why the application is where it is, in plain words.
+    reason          TEXT,
+    -- The accounts issued on approval (their ledger ids, by value).
+    account_ids     JSONB NOT NULL DEFAULT '[]',
+    -- The operator who decided a referral, when one did.
+    decided_by      TEXT,
+    decided_at      TIMESTAMPTZ,
+    idempotency_key TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (env_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_compliance_onboarding_env
+    ON compliance.onboarding_applications (env_id, status);
+ALTER TABLE compliance.onboarding_applications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compliance.onboarding_applications FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS onboarding_applications_dml ON compliance.onboarding_applications;
+CREATE POLICY onboarding_applications_dml ON compliance.onboarding_applications
+    USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
+    WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
+
 -- Sandbox simulations (SIM-5): what the identity verification simulator
 -- scripted for one applicant. Kept so a demonstration's scripted answers are
 -- auditable after the fact - never a compliance record and never a real

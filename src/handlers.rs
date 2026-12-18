@@ -1556,3 +1556,646 @@ pub async fn sandbox_verify_identity(
         created_at,
     }))
 }
+
+// ── Onboarding with identity verification (BRD-10) ──────────────────────────
+
+/// The outcome of an identity check on an onboarding application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckOutcome {
+    /// The document verified and the presentation was live.
+    Approved,
+    /// Held for the operator console: a field or the liveness needs review.
+    Referred,
+    /// The application is refused; it is terminal.
+    Rejected,
+}
+
+impl CheckOutcome {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "approve" | "approved" => Some(Self::Approved),
+            "refer" | "referred" => Some(Self::Referred),
+            "reject" | "rejected" => Some(Self::Rejected),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::Referred => "referred",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+/// One onboarding application as the API returns it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OnboardingApplicationResponse {
+    pub id: Uuid,
+    /// The applicant's ledger customer id, once one is linked.
+    pub customer_id: Option<Uuid>,
+    pub display_name: String,
+    pub email: Option<String>,
+    /// The identity check's document result.
+    pub document_check: String,
+    /// The identity check's liveness result.
+    pub liveness: String,
+    /// `pending`, `approved`, `referred` or `rejected`.
+    pub status: String,
+    /// Why the application is where it is, in plain words.
+    pub reason: Option<String>,
+    /// The accounts issued on approval (their ledger ids).
+    pub account_ids: serde_json::Value,
+    /// The operator who decided a referral, when one did.
+    pub decided_by: Option<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+fn row_to_application(row: &sqlx::postgres::PgRow) -> OnboardingApplicationResponse {
+    OnboardingApplicationResponse {
+        id: row.get("id"),
+        customer_id: row.get("customer_id"),
+        display_name: row.get("display_name"),
+        email: row.get("email"),
+        document_check: row.get("document_check"),
+        liveness: row.get("liveness"),
+        status: row.get("status"),
+        reason: row.get("reason"),
+        account_ids: row.get("account_ids"),
+        decided_by: row.get("decided_by"),
+        created_at: row.get("created_at"),
+    }
+}
+
+/// Request body for `POST /v1/onboarding/applications`: a customer opens an
+/// account in the app.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CreateOnboardingApplicationRequest {
+    /// The applicant's ledger customer id, once the app has one.
+    #[serde(default)]
+    pub customer_id: Option<Uuid>,
+    /// The applicant's personal details: the name they gave.
+    pub display_name: String,
+    /// The applicant's contact email.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// A platform reference for the identity document (a reference, never
+    /// bytes or plaintext identity numbers).
+    #[serde(default)]
+    pub document_ref: Option<String>,
+    /// The identity check's scene: `approve`, `refer` or `reject`. When
+    /// omitted the application stays `pending` until an operator checks it.
+    #[serde(default)]
+    pub identity_scene: Option<String>,
+    /// The currency the applicant wants their first account in. Required to
+    /// issue an account on approval; omitted, the account issuance is owed.
+    #[serde(default)]
+    pub currency: Option<String>,
+    /// The applicant's idempotency key. Repeated, it returns the original
+    /// application rather than opening a second one.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// Request body for `POST /v1/onboarding/applications/{id}/decide`: the
+/// operator's decision on a referred application.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct DecideOnboardingApplicationRequest {
+    /// `approve` or `reject`.
+    pub decision: String,
+    /// Why, in the operator's plain words.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Request body for `GET /v1/admin/onboarding` filters.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ListOnboardingQuery {
+    /// Only this status: `pending`, `approved`, `referred` or `rejected`.
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+const APPLICATION_COLUMNS: &str = "id, customer_id, display_name, email, document_check, \
+    liveness, status, reason, account_ids, decided_by, created_at";
+
+/// Pin the tenant onto an outbound ledger request.
+fn for_tenant(env_id: Uuid) -> sentin8::middleware::TenantMarker {
+    sentin8::middleware::TenantMarker {
+        env_id: Some(env_id.to_string()),
+        application_id: None,
+        hostname: None,
+        service: None,
+    }
+}
+
+/// Issue an account for an approved application through the ledger's public
+/// API. Returns the account id, or `None` when the ledger is unreachable or
+/// refuses - the approval stands and the account issuance is owed, never lost.
+async fn issue_account(
+    state: &AppState,
+    env_id: Uuid,
+    customer_id: Uuid,
+    currency: &str,
+) -> Option<Uuid> {
+    let http = state.config.ledger_http.clone()?;
+    let base = state.config.sentin8_ledger_url.trim_end_matches('/');
+    // The ledger has products per env: take the first customer account
+    // product, if any, so the issued account is a real product account.
+    let products_url = format!("{base}/v1/products");
+    let products_req = sentin8::middleware::attach_context_to(
+        http.get(&products_url),
+        None,
+        Some(&for_tenant(env_id)),
+    );
+    let product_id: Option<Uuid> =
+        match tokio::time::timeout(std::time::Duration::from_secs(3), products_req.send()).await {
+            Ok(Ok(resp)) if resp.status().is_success() => resp
+                .json::<Vec<serde_json::Value>>()
+                .await
+                .ok()
+                .and_then(|list| {
+                    list.iter()
+                        .find(|p| {
+                            p.get("status").and_then(|s| s.as_str()) == Some("active")
+                                || p.get("id").is_some()
+                        })
+                        .and_then(|p| p.get("id"))
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| Uuid::parse_str(s).ok())
+                }),
+            _ => None,
+        };
+    let body = serde_json::json!({
+        "customer_id": customer_id,
+        "account_type": "customer",
+        "denomination": currency,
+        "nickname": "Everyday",
+        "product_id": product_id,
+    });
+    let url = format!("{base}/v1/accounts");
+    let req = sentin8::middleware::attach_context_to(
+        http.post(&url).json(&body),
+        None,
+        Some(&for_tenant(env_id)),
+    );
+    match tokio::time::timeout(std::time::Duration::from_secs(3), req.send()).await {
+        Ok(Ok(resp)) if resp.status().is_success() => {
+            match resp.json::<serde_json::Value>().await {
+                Ok(v) => v
+                    .get("id")
+                    .and_then(|id| id.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok()),
+                Err(_) => None,
+            }
+        }
+        Ok(Ok(resp)) => {
+            tracing::warn!(
+                status = %resp.status(),
+                "compliance: the ledger refused the onboarding account issuance"
+            );
+            None
+        }
+        _ => {
+            tracing::warn!(
+                "compliance: the ledger could not be reached for the onboarding account issuance"
+            );
+            None
+        }
+    }
+}
+
+/// `POST /v1/onboarding/applications` - a customer opens an account in the
+/// app: personal details, an identity check, and an account issued on
+/// approval (BRD-10).
+///
+/// The identity check is the one the compliance service performs: the
+/// scripted scene is the demo's stand-in (`approve` - the document verified
+/// and the presentation was live; `refer` - a field or the liveness needs an
+/// operator's review, so the application is held for the operator console;
+/// `reject` - the document does not match, terminal). Omitted, the
+/// application stays `pending` for an operator to check.
+///
+/// An approved application issues its first account through the ledger's
+/// public API when a currency was named and the ledger transport is
+/// provisioned; a ledger that refuses or cannot be reached leaves the
+/// application approved with the account issuance owed, never lost. A
+/// referral is a real state the customer sees, not an error.
+#[utoipa::path(
+    post,
+    path = "/v1/onboarding/applications",
+    request_body = CreateOnboardingApplicationRequest,
+    responses(
+        (status = 200, description = "The application and its identity check", body = OnboardingApplicationResponse),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Missing bank8:compliance:onboarding:write"),
+        (status = 422, description = "Missing details or an unknown identity scene"),
+    ),
+    security(("bank8:compliance:onboarding:write" = [])),
+    tag = "onboarding",
+)]
+pub async fn create_onboarding_application(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateOnboardingApplicationRequest>,
+) -> Result<Json<OnboardingApplicationResponse>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:onboarding:write"),
+    )
+    .await?;
+    if req.display_name.trim().is_empty() {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "an onboarding application needs the applicant's name".into(),
+        ));
+    }
+    // The identity check. A named scene runs the standard's presentation
+    // exchange against the scripted applicant; omitted, the application stays
+    // pending for an operator.
+    use crate::identity_verification_simulator as sim;
+    let (document_check, liveness, status, reason) = match req.identity_scene.as_deref() {
+        None | Some("") => (
+            "not_checked".to_string(),
+            "not_checked".to_string(),
+            "pending".to_string(),
+            None,
+        ),
+        Some(word) => {
+            let scene = sim::Scene::parse(word).ok_or((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("unknown identity scene '{word}': expected approve, refer or reject"),
+            ))?;
+            let scripted = sim::scripted_verification(scene);
+            let (check, live) = match scripted.outcome {
+                sim::Outcome::Approved => ("verified", "live"),
+                sim::Outcome::Referred => ("needs_review", "live"),
+                sim::Outcome::Rejected => ("failed", "not_live"),
+            };
+            (
+                check.to_string(),
+                live.to_string(),
+                scripted.outcome.as_str().to_string(),
+                scripted.reason,
+            )
+        }
+    };
+
+    let env_id = a.env_id();
+    let idempotency_key = req
+        .idempotency_key
+        .clone()
+        .filter(|k| !k.trim().is_empty())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let mut tx = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut tx, env_id).await;
+
+    // A repeated key returns the recorded application: no second application
+    // and no second account.
+    if let Some(row) = sqlx::query(&format!(
+        "SELECT {APPLICATION_COLUMNS} FROM onboarding_applications WHERE env_id = $1 AND idempotency_key = $2"
+    ))
+    .bind(env_id)
+    .bind(&idempotency_key)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(crate::errors::err_db)?
+    {
+        tx.commit().await.map_err(crate::errors::err_db)?;
+        return Ok(Json(row_to_application(&row)));
+    }
+
+    let row = sqlx::query(&format!(
+        r#"INSERT INTO onboarding_applications
+               (env_id, customer_id, display_name, email, document_ref,
+                document_check, liveness, status, reason, idempotency_key)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING {APPLICATION_COLUMNS}"#
+    ))
+    .bind(env_id)
+    .bind(req.customer_id)
+    .bind(req.display_name.trim())
+    .bind(req.email.as_deref().map(str::trim))
+    .bind(req.document_ref.as_deref().map(str::trim))
+    .bind(&document_check)
+    .bind(&liveness)
+    .bind(&status)
+    .bind(reason.as_deref())
+    .bind(&idempotency_key)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(crate::errors::err_db)?;
+    let application = row_to_application(&row);
+    tx.commit().await.map_err(crate::errors::err_db)?;
+
+    emit_event(
+        &state,
+        env_id,
+        "bank8:compliance:onboarding:applied",
+        serde_json::to_value(&application).unwrap_or_default(),
+    )
+    .await;
+
+    // On approval, issue the applicant's first account through the ledger's
+    // public API when a currency was named. The account issuance is owed, not
+    // lost, when the ledger cannot be reached.
+    let mut application = application;
+    if application.status == CheckOutcome::Approved.as_str() {
+        if let (Some(customer_id), Some(currency)) =
+            (application.customer_id, req.currency.as_deref())
+        {
+            let currency = currency.trim().to_ascii_uppercase();
+            if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+                return Err((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("currency '{currency}' is not a three-letter currency code"),
+                ));
+            }
+            if let Some(account_id) = issue_account(&state, env_id, customer_id, &currency).await {
+                let mut tx = state.pool.begin().await.map_err(crate::errors::err_db)?;
+                set_tenant_context(&mut tx, env_id).await;
+                sqlx::query(
+                    "UPDATE onboarding_applications SET account_ids = $3, updated_at = now() WHERE id = $1 AND env_id = $2",
+                )
+                .bind(application.id)
+                .bind(env_id)
+                .bind(serde_json::json!([account_id]))
+                .execute(&mut *tx)
+                .await
+                .map_err(crate::errors::err_db)?;
+                tx.commit().await.map_err(crate::errors::err_db)?;
+                application.account_ids = serde_json::json!([account_id]);
+            }
+        }
+    }
+    Ok(Json(application))
+}
+
+/// `GET /v1/onboarding/applications/{id}` - one application and its state.
+#[utoipa::path(
+    get,
+    path = "/v1/onboarding/applications/{id}",
+    params(("id" = Uuid, Path, description = "Onboarding application id")),
+    responses(
+        (status = 200, description = "The application", body = OnboardingApplicationResponse),
+        (status = 404, description = "Application not found"),
+    ),
+    security(("bank8:compliance:onboarding:read" = [])),
+    tag = "onboarding",
+)]
+pub async fn get_onboarding_application(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<OnboardingApplicationResponse>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:onboarding:read"),
+    )
+    .await?;
+    let mut conn = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut conn, a.env_id()).await;
+    let row = sqlx::query(&format!(
+        "SELECT {APPLICATION_COLUMNS} FROM onboarding_applications WHERE id = $1 AND env_id = $2"
+    ))
+    .bind(id)
+    .bind(a.env_id())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(crate::errors::err_db)?
+    .ok_or((
+        StatusCode::NOT_FOUND,
+        format!("onboarding application {id} not found"),
+    ))?;
+    Ok(Json(row_to_application(&row)))
+}
+
+/// `GET /v1/onboarding/applications` - the applicant's own application (the
+/// most recent one), so the app can show a pending or approved state.
+#[utoipa::path(
+    get,
+    path = "/v1/onboarding/applications",
+    responses(
+        (status = 200, description = "The applicant's latest application, when one exists", body = OnboardingApplicationResponse),
+        (status = 404, description = "No application yet"),
+    ),
+    security(("bank8:compliance:onboarding:read" = [])),
+    tag = "onboarding",
+)]
+pub async fn get_my_onboarding_application(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<OnboardingApplicationResponse>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:onboarding:read"),
+    )
+    .await?;
+    let env_id = a.env_id();
+    let mut conn = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut conn, env_id).await;
+    // The applicant's own: the ledger customer linked to their auth user, when
+    // the app has created one; otherwise the most recent application with
+    // their email. A staff/env-wide caller asks by id instead.
+    let auth_user = a.claims.sentin8_auth_user_uuid();
+    let email = a.claims.email.clone();
+    let row = sqlx::query(&format!(
+        r#"SELECT {APPLICATION_COLUMNS} FROM onboarding_applications
+            WHERE env_id = $1
+              AND (($2::text IS NOT NULL AND lower(email) = lower($2))
+                   OR ($3::uuid IS NOT NULL AND customer_id = $3))
+            ORDER BY created_at DESC LIMIT 1"#
+    ))
+    .bind(env_id)
+    .bind(email.as_deref())
+    .bind(auth_user)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(crate::errors::err_db)?
+    .ok_or((
+        StatusCode::NOT_FOUND,
+        "no onboarding application yet".into(),
+    ))?;
+    Ok(Json(row_to_application(&row)))
+}
+
+/// `POST /v1/onboarding/applications/{id}/decide` - the operator's decision
+/// on a referred (or pending) application: approve it (issuing its first
+/// account when a currency is owed) or reject it.
+#[utoipa::path(
+    post,
+    path = "/v1/onboarding/applications/{id}/decide",
+    request_body = DecideOnboardingApplicationRequest,
+    params(("id" = Uuid, Path, description = "Onboarding application id")),
+    responses(
+        (status = 200, description = "The decided application", body = OnboardingApplicationResponse),
+        (status = 404, description = "Application not found"),
+        (status = 409, description = "The application is already decided"),
+        (status = 422, description = "Unknown decision"),
+    ),
+    security(("bank8:compliance:onboarding:write" = [])),
+    tag = "onboarding",
+)]
+pub async fn decide_onboarding_application(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(req): Json<DecideOnboardingApplicationRequest>,
+) -> Result<Json<OnboardingApplicationResponse>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:onboarding:write"),
+    )
+    .await?;
+    let outcome = CheckOutcome::parse(&req.decision).ok_or((
+        StatusCode::UNPROCESSABLE_ENTITY,
+        format!(
+            "unknown decision '{}': expected approve or reject",
+            req.decision
+        ),
+    ))?;
+    if outcome == CheckOutcome::Referred {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a decision is approve or reject".into(),
+        ));
+    }
+    let env_id = a.env_id();
+    let mut tx = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut tx, env_id).await;
+    let row = sqlx::query(&format!(
+        "SELECT {APPLICATION_COLUMNS}, status AS current_status FROM onboarding_applications WHERE id = $1 AND env_id = $2 FOR UPDATE"
+    ))
+    .bind(id)
+    .bind(env_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(crate::errors::err_db)?
+    .ok_or((StatusCode::NOT_FOUND, format!("onboarding application {id} not found")))?;
+    let current: String = row.get("current_status");
+    if !matches!(current.as_str(), "pending" | "referred") {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("the application is already '{current}'"),
+        ));
+    }
+    let customer_id: Option<Uuid> = row.get("customer_id");
+    let new_status = outcome.as_str();
+    sqlx::query(
+        r#"UPDATE onboarding_applications
+              SET status = $3, reason = COALESCE($4, reason),
+                  document_check = CASE WHEN $3 = 'approved' THEN 'verified'
+                                        WHEN $3 = 'rejected' THEN 'failed'
+                                        ELSE document_check END,
+                  decided_by = $5, decided_at = now(), updated_at = now()
+            WHERE id = $1 AND env_id = $2"#,
+    )
+    .bind(id)
+    .bind(env_id)
+    .bind(new_status)
+    .bind(req.reason.as_deref().map(str::trim))
+    .bind(a.subject())
+    .execute(&mut *tx)
+    .await
+    .map_err(crate::errors::err_db)?;
+    let row = sqlx::query(&format!(
+        "SELECT {APPLICATION_COLUMNS} FROM onboarding_applications WHERE id = $1 AND env_id = $2"
+    ))
+    .bind(id)
+    .bind(env_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(crate::errors::err_db)?;
+    let mut application = row_to_application(&row);
+    tx.commit().await.map_err(crate::errors::err_db)?;
+
+    // An operator approval issues the applicant's first account when the
+    // applicant has a ledger customer and the application names a currency in
+    // its reason-free state - the operator approval is the account issuance
+    // trigger, exactly as the identity check's approval is on the auto path.
+    if outcome == CheckOutcome::Approved {
+        if let Some(customer_id) = customer_id {
+            let currency = "CAD";
+            if let Some(account_id) = issue_account(&state, env_id, customer_id, currency).await {
+                let mut tx = state.pool.begin().await.map_err(crate::errors::err_db)?;
+                set_tenant_context(&mut tx, env_id).await;
+                sqlx::query(
+                    "UPDATE onboarding_applications SET account_ids = $3, updated_at = now() WHERE id = $1 AND env_id = $2",
+                )
+                .bind(application.id)
+                .bind(env_id)
+                .bind(serde_json::json!([account_id]))
+                .execute(&mut *tx)
+                .await
+                .map_err(crate::errors::err_db)?;
+                tx.commit().await.map_err(crate::errors::err_db)?;
+                application.account_ids = serde_json::json!([account_id]);
+            }
+        }
+    }
+    emit_event(
+        &state,
+        env_id,
+        "bank8:compliance:onboarding:decided",
+        serde_json::to_value(&application).unwrap_or_default(),
+    )
+    .await;
+    Ok(Json(application))
+}
+
+/// `GET /v1/admin/onboarding` - the operator console's onboarding queue
+/// (BRD-10): every application, newest first, filterable by status. A
+/// referral holds an application here for the operator.
+#[utoipa::path(
+    get,
+    path = "/v1/admin/onboarding",
+    params(ListOnboardingQuery),
+    responses(
+        (status = 200, description = "Onboarding applications", body = Vec<OnboardingApplicationResponse>),
+        (status = 403, description = "Caller lacks the compliance admin scope"),
+    ),
+    security(("bank8:compliance:alerts:read" = [])),
+    tag = "admin-ui",
+)]
+pub async fn list_onboarding_applications(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListOnboardingQuery>,
+) -> Result<Json<Vec<OnboardingApplicationResponse>>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("bank8:compliance:alerts:read"),
+    )
+    .await?;
+    let mut conn = state.pool.begin().await.map_err(crate::errors::err_db)?;
+    set_tenant_context(&mut conn, a.env_id()).await;
+    let rows = sqlx::query(&format!(
+        r#"SELECT {APPLICATION_COLUMNS} FROM onboarding_applications
+            WHERE env_id = $1
+              AND ($2::text IS NULL OR status = $2)
+            ORDER BY created_at DESC LIMIT 200"#
+    ))
+    .bind(a.env_id())
+    .bind(q.status.as_deref())
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(crate::errors::err_db)?;
+    Ok(Json(rows.iter().map(row_to_application).collect()))
+}

@@ -169,6 +169,7 @@ env-scoped like every compliance table.
 |---|---|---|---|
 | Public | `POST/GET /v1/customers/{id}/kyc`, `POST/GET /v1/customers/{id}/beneficial-owners` (identity by `sentin8-secrets://` reference only - enforced at the handler), `POST /v1/customers/{id}/pep` (one live determination per KYC record), `POST /v1/customers/{id}/risk-profile` (mandatory rationale; PEP forces ≥ high), `POST/GET /v1/customers/{id}/business` (business onboarding: the entity record for a business customer), `POST /v1/customers/{id}/signatories` (the authorised signatory, identity by reference only), `GET /v1/alerts`, `POST /v1/alerts/{id}/status` (claim/review/close - guarded against terminal states), `POST /v1/alerts/{id}/case` (audited actor claim), `GET /v1/cases/{id}`, `GET /v1/cases/{id}/evidence` (alert + subject screens - read-only), `POST /v1/cases/{id}/conclude` (→ suspicious_activities + handoff), `POST /v1/cases/{id}/dismiss` (mandatory reason - no handoff, terminal), `GET /v1/rules` | `bank8:compliance:{kyc,alerts,cases}:{read,write}` via Shield | `bank8:compliance:{kyc:created,kyc:beneficial_owner:disclosed,kyc:pep:determined,kyc:risk_profile:upserted,business:initiated,business:signatory:named,alert:created,alert:updated,case:opened,case:dismissed,suspicious:detected}` |
 | Admin/SDUI | `GET /v1/admin/ui/{page}`, `GET /v1/admin/overview` | `bank8:compliance:admin` | - |
+| Onboarding | `POST /v1/onboarding/applications` (open an application), `GET /v1/onboarding/applications` (the applicant's own), `GET /v1/onboarding/applications/{id}`, `POST /v1/onboarding/applications/{id}/decide` (operator decision) | `bank8:compliance:onboarding:read` / `:write` | `bank8:compliance:onboarding:{applied,decided}` |
 | Sandbox | `POST /v1/sandbox/identity/verify` (SIM-5 - the identity verification simulator, behind the sandbox gate) | `bank8:compliance:sandbox:write` | - |
 
 
@@ -193,6 +194,30 @@ sequenceDiagram
     C->>B: suspicious:detected
     B-->>R: file STR/SAR/CTR
 ```
+
+**Onboarding with identity verification.** A customer opens an account in
+the app: the application carries the applicant's personal details and a
+platform reference for the identity document (a reference, never bytes or
+plaintext identity numbers), runs the identity check, and on approval issues
+the applicant's first account through the ledger's public API.
+
+The identity check is the one this service performs: the scripted scene is the
+demonstration's stand-in - `approve` (the document verified and the
+presentation was live), `refer` (a field or the liveness needs an operator's
+review) and `reject` (the document does not match; terminal). An application
+opened without a scene stays `pending` for an operator to check. A referral is
+a real state the customer sees, not an error; it holds the application on the
+operator's onboarding queue (`GET /v1/admin/onboarding`) until an operator
+approves or rejects it (`POST /v1/onboarding/applications/{id}/decide`), and a
+decided application is terminal - a second decision is refused.
+
+An approved application issues its first account in the currency the applicant
+named, through the ledger's public API and the `bank8-compliance-ledger`
+workload certificate (the TLS handshake IS the identity - no bearer exists on
+this path; the grant carries `bank8:ledger:accounts:write` and
+`bank8:ledger:products:read`). The account issuance is owed, never lost: a
+ledger that refuses or cannot be reached leaves the application approved with
+its `account_ids` empty, and the approval stands.
 
 **The identity verification simulator** (`identity_verification_simulator`,
 SIM-5). The simulator plays the two outside parties of an identity check:
