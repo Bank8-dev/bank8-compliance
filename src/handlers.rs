@@ -1681,6 +1681,15 @@ pub struct ListOnboardingQuery {
 const APPLICATION_COLUMNS: &str = "id, customer_id, display_name, email, document_check, \
     liveness, status, reason, account_ids, decided_by, created_at";
 
+/// The header a service caller uses to name the tenant it is acting for.
+///
+/// The platform tenancy contract: `x-sentin8-env-id` is replaced by the TLS
+/// context middleware from the Host mapping (the platform-plane host maps to
+/// the SYSTEM env), so a caller on a tenant's behalf must name the tenant
+/// explicitly on this header - the same one func, storage and the CLI lane
+/// read. `attach_context_to` only sets the dead header.
+pub(crate) const TARGET_ENV_HEADER: &str = "x-sentin8-target-env-id";
+
 /// Pin the tenant onto an outbound ledger request.
 fn for_tenant(env_id: Uuid) -> sentin8::middleware::TenantMarker {
     sentin8::middleware::TenantMarker {
@@ -1689,6 +1698,13 @@ fn for_tenant(env_id: Uuid) -> sentin8::middleware::TenantMarker {
         hostname: None,
         service: None,
     }
+}
+
+/// Pin the tenant onto an outbound request: the platform tenancy contract
+/// carrier (`x-sentin8-target-env-id`) plus the correlation context.
+fn with_tenant(builder: reqwest::RequestBuilder, env_id: Uuid) -> reqwest::RequestBuilder {
+    sentin8::middleware::attach_context_to(builder, None, Some(&for_tenant(env_id)))
+        .header(TARGET_ENV_HEADER, env_id.to_string())
 }
 
 /// Issue an account for an approved application through the ledger's public
@@ -1705,11 +1721,7 @@ async fn issue_account(
     // The ledger has products per env: take the first customer account
     // product, if any, so the issued account is a real product account.
     let products_url = format!("{base}/v1/products");
-    let products_req = sentin8::middleware::attach_context_to(
-        http.get(&products_url),
-        None,
-        Some(&for_tenant(env_id)),
-    );
+    let products_req = with_tenant(http.get(&products_url), env_id);
     let product_id: Option<Uuid> =
         match tokio::time::timeout(std::time::Duration::from_secs(3), products_req.send()).await {
             Ok(Ok(resp)) if resp.status().is_success() => resp
@@ -1736,11 +1748,7 @@ async fn issue_account(
         "product_id": product_id,
     });
     let url = format!("{base}/v1/accounts");
-    let req = sentin8::middleware::attach_context_to(
-        http.post(&url).json(&body),
-        None,
-        Some(&for_tenant(env_id)),
-    );
+    let req = with_tenant(http.post(&url).json(&body), env_id);
     match tokio::time::timeout(std::time::Duration::from_secs(3), req.send()).await {
         Ok(Ok(resp)) if resp.status().is_success() => {
             match resp.json::<serde_json::Value>().await {
