@@ -224,6 +224,12 @@ this path; the grant carries `bank8:ledger:accounts:write` and
 ledger that refuses or cannot be reached leaves the application approved with
 its `account_ids` empty, and the approval stands.
 
+The service also declares its `bank8-compliance-tls` workload grant
+(`sentin8:sys:instances:read`), which the embedded `sentin8-tls` hostname
+resolver needs on a cache miss (`GET /v1/resolve/hostname` in Sys). Without
+it a valid certificate is still answered 401 by Sys and every non-health
+route (the onboarding application included) answers 421 Misdirected Request.
+
 **The identity verification simulator** (`identity_verification_simulator`,
 SIM-5). The simulator plays the two outside parties of an identity check:
 the holder presenting a mobile document and the verifier reading it. It is

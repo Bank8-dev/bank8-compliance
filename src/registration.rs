@@ -68,6 +68,18 @@ const M2M_GRANTS: &[M2mGrant] = &[
         workload: "bank8-compliance-ledger",
         scopes: &["bank8:ledger:accounts:write", "bank8:ledger:products:read"],
     },
+    // (design/sentin8-vertical-data-plane-contract.md §VDC.7): the embedded
+    // `sentin8-tls` DomainResolver resolves a hostname on a cache miss via Sys
+    // `GET /v1/resolve/hostname`, which is Shield-gated on
+    // `sentin8:sys:instances:read`. Without this grant the workload presents a
+    // valid certificate, sys answers 401, and EVERY non-health route on the
+    // service returns 421 Misdirected Request - so the service looks
+    // "unreachable" while `/v1/health` still answers 200 (the onboarding
+    // application answered 421 for exactly this reason).
+    M2mGrant {
+        workload: "bank8-compliance-tls",
+        scopes: &["sentin8:sys:instances:read"],
+    },
 ];
 
 const ADMIN_SCOPES: &[AdminScope] = &[
