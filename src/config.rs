@@ -40,6 +40,15 @@ pub struct ComplianceConfig {
     /// issues its accounts through the ledger's public API. Derived from the
     /// deployment domain, never hardcoded.
     pub sentin8_ledger_url: String,
+    /// The Simul8:Data base URL - an environment that adopted the mdoc
+    /// verifier simulator points this at the simulator; unset (or empty)
+    /// keeps the in-service scripted verification. Nothing defaults to a
+    /// simulator.
+    pub simul8_data_url: String,
+    /// Certificate-presenting transport for the `bank8-compliance-simul8`
+    /// workload: the mdoc verifier simulator is an outside party reached
+    /// over TLS with this workload's certificate.
+    pub simul8_http: Option<reqwest::Client>,
     /// Certificate-presenting transport for the `bank8-compliance-ledger`
     /// workload: the approval path issues accounts through the ledger's public
     /// API, and the TLS handshake IS the identity. `None` means the transport
@@ -86,6 +95,11 @@ impl ComplianceConfig {
             },
             sentin8_ledger_url: env::var("BANK8_LEDGER_URL")
                 .unwrap_or_else(|_| format!("https://{}", cfg.platform_domain("bank8:ledger"))),
+            simul8_data_url: env::var("BANK8_COMPLIANCE_SIMUL8_DATA_URL")
+                .unwrap_or_default()
+                .trim_end_matches('/')
+                .to_string(),
+            simul8_http: None,
             ledger_http: None,
         }
     }

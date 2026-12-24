@@ -44,6 +44,17 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
             tracing::warn!(error = %e, "compliance ledger transport unavailable - approved onboarding cannot issue accounts")
         }
     }
+    // The mdoc verifier simulator is an outside party: only an environment
+    // that configured its URL reaches it, over TLS with this workload's
+    // certificate. Unconfigured keeps the in-service scripted verification.
+    if !config.simul8_data_url.is_empty() {
+        match build_workload_http(&config.sentin8_auth_issuer, "bank8-compliance-simul8").await {
+            Ok(http) => config.simul8_http = Some(http),
+            Err(e) => {
+                tracing::warn!(error = %e, "compliance simul8 transport unavailable - the configured mdoc verifier is unreachable")
+            }
+        }
+    }
     let config = Arc::new(config);
 
     // ── Sentin8:Policy (§4.2b - shell-owned boot): consume the engine the

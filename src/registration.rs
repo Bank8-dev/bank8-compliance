@@ -68,6 +68,13 @@ const M2M_GRANTS: &[M2mGrant] = &[
         workload: "bank8-compliance-ledger",
         scopes: &["bank8:ledger:accounts:write", "bank8:ledger:products:read"],
     },
+    // The mdoc verifier simulator is an outside party: when an environment
+    // adopted it (`BANK8_COMPLIANCE_SIMUL8_DATA_URL`), the compliance service
+    // reaches it over TLS with this workload's certificate.
+    M2mGrant {
+        workload: "bank8-compliance-simul8",
+        scopes: &["simul8:data:simulator:write"],
+    },
     // (design/sentin8-vertical-data-plane-contract.md §VDC.7): the embedded
     // `sentin8-tls` DomainResolver resolves a hostname on a cache miss via Sys
     // `GET /v1/resolve/hostname`, which is Shield-gated on
