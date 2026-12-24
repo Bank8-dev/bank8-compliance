@@ -10,7 +10,6 @@ pub mod auth;
 pub mod config;
 pub mod errors;
 pub mod handlers;
-pub mod identity_verification_simulator;
 pub mod openapi;
 
 // The utoipa dump for registration::print - mirrored from main.rs; the

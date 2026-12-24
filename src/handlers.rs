@@ -1416,24 +1416,37 @@ pub struct IdentityVerificationSimulateResponse {
 }
 
 
-/// Run the mdoc presentation against the Simul8:Data verifier simulator when
-/// the environment configured it (`BANK8_COMPLIANCE_SIMUL8_DATA_URL`).
+/// Run the mdoc presentation against the configured outside party.
 ///
-/// Returns `None` when no simulator is configured or the call fails - the
-/// caller then runs the in-service scripted verification, so an environment
-/// that configures no simulator keeps its current behaviour exactly.
-async fn verify_mdoc_via_simul8(
+/// The mdoc verifier is an outside party: an environment that adopted the
+/// Simul8:Data simulator points `BANK8_COMPLIANCE_SIMUL8_DATA_URL` at it and
+/// this call asks it over TLS with the `bank8-compliance-simul8` workload
+/// certificate. An environment that configured no verifier fails closed -
+/// the service never invents a document check
+/// (design/sentin8-simul8-simulators-design.md §4.5).
+///
+/// # Errors
+///
+/// 503 when no mdoc verifier is configured; 502 when it cannot be reached or
+/// answers a malformed body.
+async fn verify_mdoc_via_outside_party(
     state: &AppState,
     env_id: Uuid,
     scene: &str,
     doc_type: &str,
     device_engagement: &str,
-) -> Option<serde_json::Value> {
-    let http = state.config.simul8_http.clone()?;
+) -> Result<serde_json::Value, (StatusCode, String)> {
     let base = state.config.simul8_data_url.trim_end_matches('/');
     if base.is_empty() {
-        return None;
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no mdoc verifier is configured for this environment".into(),
+        ));
     }
+    let http = state.config.simul8_http.clone().ok_or((
+        StatusCode::BAD_GATEWAY,
+        "the mdoc verifier transport is unavailable".to_string(),
+    ))?;
     let body = serde_json::json!({
         "scene": scene,
         "doc_type": doc_type,
@@ -1442,8 +1455,22 @@ async fn verify_mdoc_via_simul8(
     let url = format!("{base}/v1/mdoc/verify");
     let req = with_tenant(http.post(&url).json(&body), env_id);
     match tokio::time::timeout(std::time::Duration::from_secs(3), req.send()).await {
-        Ok(Ok(resp)) if resp.status().is_success() => resp.json::<serde_json::Value>().await.ok(),
-        _ => None,
+        Ok(Ok(resp)) if resp.status().is_success() => resp
+            .json::<serde_json::Value>()
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, format!("invalid verifier answer: {e}"))),
+        Ok(Ok(resp)) => Err((
+            StatusCode::BAD_GATEWAY,
+            format!("the mdoc verifier answered {}", resp.status()),
+        )),
+        Ok(Err(e)) => Err((
+            StatusCode::BAD_GATEWAY,
+            format!("the mdoc verifier could not be reached: {e}"),
+        )),
+        Err(_) => Err((
+            StatusCode::BAD_GATEWAY,
+            "the mdoc verifier did not answer in time".to_string(),
+        )),
     }
 }
 
@@ -1490,131 +1517,34 @@ pub async fn sandbox_verify_identity(
     )
     .await?;
 
-    use crate::identity_verification_simulator as sim;
-    let scene = sim::Scene::parse(&req.scene).ok_or((
-        StatusCode::UNPROCESSABLE_ENTITY,
-        format!(
-            "unknown scene '{}': expected one of approve, refer, reject",
-            req.scene
-        ),
-    ))?;
-    // The elements default to the standard's identity set when the caller
-    // names none.
-    let requested: Vec<String> = if req.elements.is_empty() {
-        sim::MDL_ELEMENTS.iter().map(|s| s.to_string()).collect()
-    } else {
-        req.elements.clone()
-    };
-    let element_refs: Vec<&str> = requested.iter().map(String::as_str).collect();
-    let request = sim::build_device_request(&req.device_engagement, &req.doc_type, &element_refs)
-        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
-
-    // The scripted applicant's document, and the presentation the holder's
-    // device answers with - the standard's own exchange, run for real.
-    let mut subject = BTreeMap::new();
-    match scene {
-        sim::Scene::Reject => {
-            // A document that does not match: the presented fields are the
-            // wrong ones, so the verifier's element check fails.
-            subject.insert("family_name".into(), "Mismatch".into());
-        }
-        _ => {
-            subject.insert("family_name".into(), "Applicant".into());
-            subject.insert("given_name".into(), "Avery".into());
-            subject.insert("birth_date".into(), "1990-01-01".into());
-            subject.insert("document_number".into(), "DL-123456".into());
-            subject.insert("issuing_authority".into(), "Registry".into());
-            subject.insert("expiry_date".into(), "2030-01-01".into());
-            subject.insert("age_over_18".into(), "true".into());
-        }
-    }
+    // The outside party: an environment that adopted the mdoc verifier
+    // simulator points BANK8_COMPLIANCE_SIMUL8_DATA_URL at it. No verifier
+    // configured = no document check, never an invented one.
     let env_id_for_call = a.env_id();
-    // The outside party: when the environment adopted the mdoc verifier
-    // simulator, ask it; otherwise run the in-service scripted verification.
-    if let Some(sim_answer) = verify_mdoc_via_simul8(
+    let sim_answer = verify_mdoc_via_outside_party(
         &state,
         env_id_for_call,
         req.scene.as_str(),
         req.doc_type.as_str(),
         req.device_engagement.as_str(),
     )
-    .await
-    {
-        let document_check = sim_answer
-            .get("document_check")
-            .and_then(|v| v.as_str())
-            .unwrap_or("failed")
-            .to_string();
-        let liveness = sim_answer
-            .get("liveness")
-            .and_then(|v| v.as_str())
-            .unwrap_or("not_live")
-            .to_string();
-        let outcome = sim_answer
-            .get("outcome")
-            .and_then(|v| v.as_str())
-            .unwrap_or("rejected")
-            .to_string();
-        let env_id = env_id_for_call;
-        let mut conn = state.pool.begin().await.map_err(crate::errors::err_db)?;
-        set_tenant_context(&mut conn, env_id).await;
-        let input = serde_json::to_value(&req).unwrap_or(serde_json::Value::Null);
-        let result = serde_json::json!({
-            "scene": req.scene,
-            "doc_type": req.doc_type,
-            "outcome": outcome,
-            "document_check": document_check,
-            "liveness": liveness,
-            "simulator": "simul8:data",
-        });
-        let row = sqlx::query(
-            r#"INSERT INTO sandbox_simulations (env_id, simulation_type, input, result)
-               VALUES ($1, 'identity_verification', $2, $3)
-               RETURNING id, created_at"#,
-        )
-        .bind(env_id)
-        .bind(&input)
-        .bind(&result)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(crate::errors::err_db)?;
-        let id: Uuid = row.get("id");
-        let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
-        conn.commit().await.map_err(crate::errors::err_db)?;
-        return Ok(Json(IdentityVerificationSimulateResponse {
-            id,
-            simulation_type: "identity_verification".into(),
-            simulated: true,
-            scene: req.scene,
-            outcome,
-            document_check,
-            liveness,
-            doc_type: req.doc_type,
-            elements: BTreeMap::new(),
-            reason: None,
-            created_at,
-        }));
-    }
-
-    let response = sim::present_document(&request, &subject);
-    let verified = sim::verify_response(&request, &response);
-    let scripted = sim::scripted_verification(scene);
-    // A response the verifier refuses cannot yield a live document check,
-    // whatever the scene intended: the verifier's own answer wins.
-    let (document_check, elements, outcome, reason) = match verified {
-        Ok(v) => (
-            scripted.document_check.as_str().to_string(),
-            v.elements,
-            scripted.outcome.as_str().to_string(),
-            scripted.reason.clone(),
-        ),
-        Err(e) => (
-            sim::DocumentCheck::Failed.as_str().to_string(),
-            BTreeMap::new(),
-            sim::Outcome::Rejected.as_str().to_string(),
-            Some(e.to_string()),
-        ),
-    };
+    .await?;
+    let document_check = sim_answer
+        .get("document_check")
+        .and_then(|v| v.as_str())
+        .unwrap_or("failed")
+        .to_string();
+    let liveness = sim_answer
+        .get("liveness")
+        .and_then(|v| v.as_str())
+        .unwrap_or("not_live")
+        .to_string();
+    let outcome = sim_answer
+        .get("outcome")
+        .and_then(|v| v.as_str())
+        .unwrap_or("rejected")
+        .to_string();
+    let elements: BTreeMap<String, String> = BTreeMap::new();
 
     let env_id = a.env_id();
     let mut conn = state.pool.begin().await.map_err(crate::errors::err_db)?;
@@ -1625,7 +1555,7 @@ pub async fn sandbox_verify_identity(
         "doc_type": req.doc_type,
         "outcome": outcome,
         "document_check": document_check,
-        "liveness": scripted.liveness.as_str(),
+        "liveness": liveness,
     });
     let row = sqlx::query(
         r#"INSERT INTO sandbox_simulations (env_id, simulation_type, input, result)
@@ -1646,13 +1576,13 @@ pub async fn sandbox_verify_identity(
         id,
         simulation_type: "identity_verification".into(),
         simulated: true,
-        scene: scene.as_str().to_string(),
+        scene: req.scene,
         outcome,
         document_check,
-        liveness: scripted.liveness.as_str().to_string(),
+        liveness,
         doc_type: req.doc_type,
         elements,
-        reason,
+        reason: None,
         created_at,
     }))
 }
@@ -1923,11 +1853,11 @@ pub async fn create_onboarding_application(
             "an onboarding application needs the applicant's name".into(),
         ));
     }
-    // The identity check. A named scene runs the standard's presentation
-    // exchange against the scripted applicant; omitted, the application stays
-    // pending for an operator.
-    use crate::identity_verification_simulator as sim;
-    let (document_check, liveness, status, reason) = match req.identity_scene.as_deref() {
+    // The identity check. A named scene asks the configured mdoc verifier
+    // (the outside party); omitted, the application stays pending for an
+    // operator.
+    let (document_check, liveness, status, reason): (String, String, String, Option<String>) =
+        match req.identity_scene.as_deref() {
         None | Some("") => (
             "not_checked".to_string(),
             "not_checked".to_string(),
@@ -1935,52 +1865,30 @@ pub async fn create_onboarding_application(
             None,
         ),
         Some(word) => {
-            let scene = sim::Scene::parse(word).ok_or((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                format!("unknown identity scene '{word}': expected approve, refer or reject"),
-            ))?;
-            // The outside party: when the environment adopted the mdoc
-            // verifier simulator, ask it; otherwise run the in-service
-            // scripted verification.
-            if let Some(sim_answer) = verify_mdoc_via_simul8(
+            let sim_answer = verify_mdoc_via_outside_party(
                 &state,
                 a.env_id(),
                 word,
-                sim::DOC_TYPE_MDL,
+                "org.iso.18013.5.1.mDL",
                 "nfc",
             )
-            .await
-            {
-                let check = sim_answer
-                    .get("document_check")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("failed")
-                    .to_string();
-                let live = sim_answer
-                    .get("liveness")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("not_live")
-                    .to_string();
-                let outcome = sim_answer
-                    .get("outcome")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("rejected")
-                    .to_string();
-                (check, live, outcome, None)
-            } else {
-                let scripted = sim::scripted_verification(scene);
-                let (check, live) = match scripted.outcome {
-                    sim::Outcome::Approved => ("verified", "live"),
-                    sim::Outcome::Referred => ("needs_review", "live"),
-                    sim::Outcome::Rejected => ("failed", "not_live"),
-                };
-                (
-                    check.to_string(),
-                    live.to_string(),
-                    scripted.outcome.as_str().to_string(),
-                    scripted.reason,
-                )
-            }
+            .await?;
+            let check = sim_answer
+                .get("document_check")
+                .and_then(|v| v.as_str())
+                .unwrap_or("failed")
+                .to_string();
+            let live = sim_answer
+                .get("liveness")
+                .and_then(|v| v.as_str())
+                .unwrap_or("not_live")
+                .to_string();
+            let outcome = sim_answer
+                .get("outcome")
+                .and_then(|v| v.as_str())
+                .unwrap_or("rejected")
+                .to_string();
+            (check, live, outcome, None)
         }
     };
 

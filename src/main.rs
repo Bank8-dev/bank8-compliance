@@ -19,7 +19,6 @@ mod config;
 mod errors;
 mod handlers;
 #[allow(dead_code)]
-mod identity_verification_simulator;
 mod openapi;
 
 #[cfg_attr(test, allow(dead_code))]
