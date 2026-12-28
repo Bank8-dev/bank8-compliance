@@ -170,7 +170,7 @@ env-scoped like every compliance table.
 | Public | `POST/GET /v1/customers/{id}/kyc`, `POST/GET /v1/customers/{id}/beneficial-owners` (identity by `sentin8-secrets://` reference only - enforced at the handler), `POST /v1/customers/{id}/pep` (one live determination per KYC record), `POST /v1/customers/{id}/risk-profile` (mandatory rationale; PEP forces ≥ high), `POST/GET /v1/customers/{id}/business` (business onboarding: the entity record for a business customer), `POST /v1/customers/{id}/signatories` (the authorised signatory, identity by reference only), `GET /v1/alerts`, `POST /v1/alerts/{id}/status` (claim/review/close - guarded against terminal states), `POST /v1/alerts/{id}/case` (audited actor claim), `GET /v1/cases/{id}`, `GET /v1/cases/{id}/evidence` (alert + subject screens - read-only), `POST /v1/cases/{id}/conclude` (→ suspicious_activities + handoff), `POST /v1/cases/{id}/dismiss` (mandatory reason - no handoff, terminal), `GET /v1/rules` | `bank8:compliance:{kyc,alerts,cases}:{read,write}` via Shield | `bank8:compliance:{kyc:created,kyc:beneficial_owner:disclosed,kyc:pep:determined,kyc:risk_profile:upserted,business:initiated,business:signatory:named,alert:created,alert:updated,case:opened,case:dismissed,suspicious:detected}` |
 | Admin/SDUI | `GET /v1/admin/ui/{page}`, `GET /v1/admin/overview` | `bank8:compliance:admin` | - |
 | Onboarding | `POST /v1/onboarding/applications` (open an application), `GET /v1/onboarding/applications` (the applicant's own), `GET /v1/onboarding/applications/{id}`, `POST /v1/onboarding/applications/{id}/decide` (operator decision) | `bank8:compliance:onboarding:read` / `:write` | `bank8:compliance:onboarding:{applied,decided}` |
-| Sandbox | `POST /v1/sandbox/identity/verify` (SIM-5 - the identity verification simulator, behind the sandbox gate) | `bank8:compliance:sandbox:write` | - |
+| Sandbox | `POST /v1/sandbox/identity/verify` (the identity verification simulator, behind the sandbox gate) | `bank8:compliance:sandbox:write` | - |
 
 
 `suspicious:detected` is emitted exactly once per (case, report kind) -
@@ -231,7 +231,7 @@ it a valid certificate is still answered 401 by Sys and every non-health
 route (the onboarding application included) answers 421 Misdirected Request.
 
 **The identity verification simulator** (`identity_verification_simulator`,
-SIM-5). The simulator plays the two outside parties of an identity check:
+). The simulator plays the two outside parties of an identity check:
 the holder presenting a mobile document and the verifier reading it. It is
 pure and deterministic - no I/O, no clock, no randomness - so every run of a
 scripted applicant produces the same result, and it is marked `SIMULATED`.
@@ -326,7 +326,7 @@ ACK.
   rule, window); one live PEP determination per KYC record; idempotent
   beneficial-owner disclosure; at-most-once suspicious activity per
   (case, report kind) with distinct kinds as distinct filings.
-- **E2E** - UI-only through the BFF (E2E-REG-1). Watchlist-source
+- **E2E** - UI-only through the BFF. Watchlist-source
   integration is out of scope (snapshot ingestion is platform).
 
 ## 10. Open Questions

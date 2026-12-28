@@ -37,8 +37,8 @@ fn the_service_satisfies_the_platform_policy_contract() {
     bank8_policy_harness::assert_policy_contract(SERVICE, SCOPE_MIRROR_POLICIES, HANDLER_ACTIONS);
 }
 
-/// SIM-5: the identity verification simulator answers only behind the sandbox
-/// SIM-5 (migrated to Simul8:Data): the mdoc verifier is an outside party
+/// the identity verification simulator answers only behind the sandbox
+/// (migrated to Simul8:Data): the mdoc verifier is an outside party
 /// resolved by the environment's provider configuration, never an in-service
 /// simulator. No configured verifier = no document check.
 #[test]
@@ -119,7 +119,7 @@ fn the_mdoc_verifier_is_the_configured_outside_party() {
     );
 }
 
-/// BRD-10: onboarding with identity verification - the application, its
+/// onboarding with identity verification - the application, its
 /// identity check, the operator decision and the account issuance on approval.
 #[test]
 fn onboarding_runs_the_identity_check_and_issues_accounts_on_approval() {

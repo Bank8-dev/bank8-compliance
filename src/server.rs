@@ -33,7 +33,7 @@ async fn build_workload_http(auth_issuer: &str, workload: &str) -> anyhow::Resul
 
 pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<AppState> {
     let mut config = crate::config::ComplianceConfig::from_env();
-    // BRD-10: the approval path issues accounts through the ledger's public
+    // the approval path issues accounts through the ledger's public
     // API with the `bank8-compliance-ledger` workload certificate (the TLS
     // handshake IS the identity - no bearer token exists on this path). A
     // failed mint leaves the transport absent, so an approval records the
@@ -130,7 +130,7 @@ pub fn routes(router: axum::Router<AppState>, state: AppState) -> axum::Router<A
         )
         .route("/v1/alerts/{id}/case", post(handlers::open_case))
         .route("/v1/rules", get(handlers::list_rules))
-        // Onboarding with identity verification (BRD-10): a customer opens an
+        // Onboarding with identity verification a customer opens an
         // account in the app; a referral holds it for the operator console.
         .route(
             "/v1/onboarding/applications",
@@ -149,7 +149,7 @@ pub fn routes(router: axum::Router<AppState>, state: AppState) -> axum::Router<A
             "/v1/admin/onboarding",
             get(handlers::list_onboarding_applications),
         )
-        // The identity verification simulator (SIM-5, DESIGN.md "The identity
+        // The identity verification simulator (DESIGN.md "The identity
         // verification simulator"): plays one scripted applicant through the
         // ISO/IEC 18013-5 mobile document presentation.
         .route(

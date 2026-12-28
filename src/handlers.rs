@@ -858,7 +858,7 @@ pub async fn open_case(
     Ok(Json(payload))
 }
 
-// ── Monitoring rules (CMP-CASE-1 surface - thresholds from the registry) ──
+// ── Monitoring rules (surface - thresholds from the registry) ──
 
 /// A monitoring rule as returned by the reads.
 #[derive(Debug, Serialize, ToSchema)]
@@ -1374,7 +1374,7 @@ pub struct SanctionScreen {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-// ── The identity verification simulator (SIM-5) ─────────────────────────────
+// ── The identity verification simulator ─────────────────────────────
 
 /// One run of the identity verification simulator: a scripted applicant, read
 /// through the ISO/IEC 18013-5 mobile document presentation.
@@ -1587,7 +1587,7 @@ pub async fn sandbox_verify_identity(
     }))
 }
 
-// ── Onboarding with identity verification (BRD-10) ──────────────────────────
+// ── Onboarding with identity verification ──────────────────────────
 
 /// The outcome of an identity check on an onboarding application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1807,7 +1807,7 @@ async fn issue_account(
 
 /// `POST /v1/onboarding/applications` - a customer opens an account in the
 /// app: personal details, an identity check, and an account issued on
-/// approval (BRD-10).
+/// approval.
 ///
 /// The identity check is the one the compliance service performs: the
 /// scripted scene is the demo's stand-in (`approve` - the document verified
@@ -2204,7 +2204,7 @@ pub async fn decide_onboarding_application(
 }
 
 /// `GET /v1/admin/onboarding` - the operator console's onboarding queue
-/// (BRD-10): every application, newest first, filterable by status. A
+/// every application, newest first, filterable by status. A
 /// referral holds an application here for the operator.
 #[utoipa::path(
     get,

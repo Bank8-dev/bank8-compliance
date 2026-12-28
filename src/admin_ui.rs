@@ -99,7 +99,7 @@ fn alerts_page() -> AdminUiPage {
         .build()
 }
 
-/// The operator's onboarding queue (DEM-5, BRD-10): every application,
+/// The operator's onboarding queue every application,
 /// newest first, with the referral held for an operator in plain words.
 ///
 /// The data endpoint is `/v1/admin/onboarding`; the table lists the
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn the_onboarding_queue_page_lists_the_operator_queue() {
-        // DEM-5: the operator works a queue of referrals. The page is the
+        // the operator works a queue of referrals. The page is the
         // queue's own view - its rows carry the applicant, the state and the
         // reason, and the data endpoint is the admin onboarding list the
         // console fetches.

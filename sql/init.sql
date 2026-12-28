@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS compliance.suspicious_activities (
     UNIQUE (case_id, report_kind)
 );
 
--- ── Monitoring-rule threshold templates (JUR-REG-1) ───────────────────
+-- ── Monitoring-rule threshold templates ───────────────────
 -- The jurisdiction registry's AML/CTF thresholds, mirrored as rule
 -- templates. The env-init consumer materializes the per-tenant rows from
 -- the reporting registry at service-enable time (idempotent - mirrors
@@ -270,7 +270,7 @@ CREATE POLICY suspicious_dml ON compliance.suspicious_activities
     USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
     WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 
--- Onboarding applications (BRD-10): a customer opens an account in the app.
+-- Onboarding applications a customer opens an account in the app.
 -- The applicant's personal details, the identity check's result and the
 -- accounts issued on approval. A referral holds the application for the
 -- operator console (status `referred`); a rejection is terminal (`rejected`).
@@ -312,7 +312,7 @@ CREATE POLICY onboarding_applications_dml ON compliance.onboarding_applications
     USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id())
     WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 
--- Sandbox simulations (SIM-5): what the identity verification simulator
+-- Sandbox simulations what the identity verification simulator
 -- scripted for one applicant. Kept so a demonstration's scripted answers are
 -- auditable after the fact - never a compliance record and never a real
 -- check.

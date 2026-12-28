@@ -50,7 +50,7 @@ rust_decimal = { version = "1", features = ["serde-with-str", "db-postgres"] }
 utoipa = { version = "5", features = ["chrono", "uuid", "decimal"] }
 
 [dev-dependencies]
-# Shared Sentin8:Policy contract - one copy instead of eight (TST-11).
+# Shared Sentin8:Policy contract - one copy instead of eight.
 #
 # Pinned by tag like every other shared SDK, NOT by path: CI checks out one
 # repository, so a path dependency into a sibling directory cannot resolve and

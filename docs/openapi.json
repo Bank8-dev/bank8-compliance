@@ -115,7 +115,7 @@
         "tags": [
           "admin-ui"
         ],
-        "summary": "`GET /v1/admin/onboarding` - the operator console's onboarding queue\n(BRD-10): every application, newest first, filterable by status. A\nreferral holds an application here for the operator.",
+        "summary": "`GET /v1/admin/onboarding` - the operator console's onboarding queue\n every application, newest first, filterable by status. A\nreferral holds an application here for the operator.",
         "operationId": "list_onboarding_applications",
         "parameters": [
           {
@@ -1209,7 +1209,7 @@
         "tags": [
           "onboarding"
         ],
-        "summary": "`POST /v1/onboarding/applications` - a customer opens an account in the\napp: personal details, an identity check, and an account issued on\napproval (BRD-10).",
+        "summary": "`POST /v1/onboarding/applications` - a customer opens an account in the\napp: personal details, an identity check, and an account issued on\napproval.",
         "description": "The identity check is the one the compliance service performs: the\nscripted scene is the demo's stand-in (`approve` - the document verified\nand the presentation was live; `refer` - a field or the liveness needs an\noperator's review, so the application is held for the operator console;\n`reject` - the document does not match, terminal). Omitted, the\napplication stays `pending` for an operator to check.\n\nAn approved application issues its first account through the ledger's\npublic API when a currency was named and the ledger transport is\nprovisioned; a ledger that refuses or cannot be reached leaves the\napplication approved with the account issuance owed, never lost. A\nreferral is a real state the customer sees, not an error.",
         "operationId": "create_onboarding_application",
         "requestBody": {

@@ -32,7 +32,7 @@ pub struct ComplianceConfig {
     /// Shared Auth client - constructed once so the discovery and JWKS
     /// caches are reused across every request.
     pub sentin8_auth_client: AuthClient,
-    /// Sandbox-only simulators (SIM-5): the identity verification simulator
+    /// Sandbox-only simulators the identity verification simulator
     /// answers only when this gate is on. Off by default, so a production
     /// deployment never serves a scripted check as a real one.
     pub sandbox: bool,

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Bank8:Compliance
 // SPDX-License-Identifier: Apache-2.0
 
-//! HTTP-level contract tests (TST-7).
+//! HTTP-level contract tests.
 //!
 //! Every other test in this service calls a handler function directly, which
 //! means the *transport* is unverified: nothing here proved that an

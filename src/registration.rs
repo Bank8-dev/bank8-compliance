@@ -61,7 +61,7 @@ const M2M_GRANTS: &[M2mGrant] = &[
         workload: "compliance-worker",
         scopes: &["sentin8:bus:consume"],
     },
-    // BRD-10: the approval path issues an approved applicant's first account
+    // the approval path issues an approved applicant's first account
     // through the ledger's public API. The certificate is the identity - no
     // bearer exists on this path.
     M2mGrant {
@@ -114,13 +114,13 @@ const ADMIN_SCOPES: &[AdminScope] = &[
         role: "bank8:compliance:admin",
         scope: "bank8:compliance:cases:write",
     },
-    // SIM-5: the identity verification simulator (a demonstration-only
+    // the identity verification simulator (a demonstration-only
     // surface, behind the sandbox feature gate).
     AdminScope::Typed {
         role: "bank8:compliance:admin",
         scope: "bank8:compliance:sandbox:write",
     },
-    // BRD-10: onboarding with identity verification - the application, its
+    // onboarding with identity verification - the application, its
     // identity check and the operator's decision on a referral.
     AdminScope::Typed {
         role: "bank8:compliance:admin",
@@ -176,7 +176,7 @@ const ADMIN_UI_PAGES: &[AdminUiPage] = &[
         data_endpoint: "/v1/admin/overview",
         icon: "0xe2c8",
     },
-    // The operator's onboarding queue (DEM-5, BRD-10): a referred
+    // The operator's onboarding queue a referred
     // application waits here for an operator decision.
     AdminUiPage {
         route: "onboarding",
