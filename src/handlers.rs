@@ -1415,7 +1415,6 @@ pub struct IdentityVerificationSimulateResponse {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-
 /// Run the mdoc presentation against the configured outside party.
 ///
 /// The mdoc verifier is an outside party: an environment that adopted the
@@ -1455,10 +1454,14 @@ async fn verify_mdoc_via_outside_party(
     let url = format!("{base}/v1/mdoc/verify");
     let req = with_tenant(http.post(&url).json(&body), env_id);
     match tokio::time::timeout(std::time::Duration::from_secs(3), req.send()).await {
-        Ok(Ok(resp)) if resp.status().is_success() => resp
-            .json::<serde_json::Value>()
-            .await
-            .map_err(|e| (StatusCode::BAD_GATEWAY, format!("invalid verifier answer: {e}"))),
+        Ok(Ok(resp)) if resp.status().is_success() => {
+            resp.json::<serde_json::Value>().await.map_err(|e| {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    format!("invalid verifier answer: {e}"),
+                )
+            })
+        }
         Ok(Ok(resp)) => Err((
             StatusCode::BAD_GATEWAY,
             format!("the mdoc verifier answered {}", resp.status()),
@@ -1858,39 +1861,39 @@ pub async fn create_onboarding_application(
     // operator.
     let (document_check, liveness, status, reason): (String, String, String, Option<String>) =
         match req.identity_scene.as_deref() {
-        None | Some("") => (
-            "not_checked".to_string(),
-            "not_checked".to_string(),
-            "pending".to_string(),
-            None,
-        ),
-        Some(word) => {
-            let sim_answer = verify_mdoc_via_outside_party(
-                &state,
-                a.env_id(),
-                word,
-                "org.iso.18013.5.1.mDL",
-                "nfc",
-            )
-            .await?;
-            let check = sim_answer
-                .get("document_check")
-                .and_then(|v| v.as_str())
-                .unwrap_or("failed")
-                .to_string();
-            let live = sim_answer
-                .get("liveness")
-                .and_then(|v| v.as_str())
-                .unwrap_or("not_live")
-                .to_string();
-            let outcome = sim_answer
-                .get("outcome")
-                .and_then(|v| v.as_str())
-                .unwrap_or("rejected")
-                .to_string();
-            (check, live, outcome, None)
-        }
-    };
+            None | Some("") => (
+                "not_checked".to_string(),
+                "not_checked".to_string(),
+                "pending".to_string(),
+                None,
+            ),
+            Some(word) => {
+                let sim_answer = verify_mdoc_via_outside_party(
+                    &state,
+                    a.env_id(),
+                    word,
+                    "org.iso.18013.5.1.mDL",
+                    "nfc",
+                )
+                .await?;
+                let check = sim_answer
+                    .get("document_check")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("failed")
+                    .to_string();
+                let live = sim_answer
+                    .get("liveness")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("not_live")
+                    .to_string();
+                let outcome = sim_answer
+                    .get("outcome")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("rejected")
+                    .to_string();
+                (check, live, outcome, None)
+            }
+        };
 
     let env_id = a.env_id();
     let idempotency_key = req

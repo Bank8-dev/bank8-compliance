@@ -50,7 +50,8 @@ fn the_mdoc_verifier_is_the_configured_outside_party() {
 
     let config = src("src/config.rs");
     assert!(
-        config.contains("BANK8_COMPLIANCE_SIMUL8_DATA_URL") && config.contains("pub simul8_data_url"),
+        config.contains("BANK8_COMPLIANCE_SIMUL8_DATA_URL")
+            && config.contains("pub simul8_data_url"),
         "the verifier URL is configured per environment, never defaulted"
     );
     assert!(
