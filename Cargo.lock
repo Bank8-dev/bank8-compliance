@@ -637,7 +637,7 @@ dependencies = [
 [[package]]
 name = "bank8"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "async-trait",
  "bank8-accounting-contracts",
@@ -662,7 +662,7 @@ dependencies = [
 [[package]]
 name = "bank8-accounting-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -674,7 +674,7 @@ dependencies = [
 [[package]]
 name = "bank8-branch-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -716,7 +716,7 @@ dependencies = [
 [[package]]
 name = "bank8-credit-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -728,7 +728,7 @@ dependencies = [
 [[package]]
 name = "bank8-ledger-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "chrono",
  "serde",
@@ -739,7 +739,7 @@ dependencies = [
 [[package]]
 name = "bank8-lending-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -751,7 +751,7 @@ dependencies = [
 [[package]]
 name = "bank8-money"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "rust_decimal",
 ]
@@ -759,7 +759,7 @@ dependencies = [
 [[package]]
 name = "bank8-payments-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "chrono",
  "serde",
@@ -779,7 +779,7 @@ dependencies = [
 [[package]]
 name = "bank8-regulatory-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.2#f488fe384411b3ff570e71b9bca02d5defb78b6c"
+source = "git+https://github.com/Bank8-dev/bank8-sdk?tag=bank8-v1.0.4#2897c9f238aa848628f610826098ccad2e692573"
 dependencies = [
  "chrono",
  "rust_decimal",
